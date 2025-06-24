@@ -1,6 +1,6 @@
-[Home](Home)
-
 ## Using The Tool
+
+[Home](Home)
 
 ### **Starting Up**
 
