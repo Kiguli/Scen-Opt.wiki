@@ -1,5 +1,3 @@
-# **Wiki**
-
 [Home](Home)
 
 ## Using The Tool
