@@ -3,17 +3,17 @@
 [Home](Home)
 
 **Starting Up**
-[Local Install](Local Install)
-[First Example: Web Interface](Web Example)
-[First Example: Python Calls](API Example)
+[Local Install](Local_Install)
+[First Example: Web Interface](Web_Example)
+[First Example: Python Calls](API_Example)
 
 **Convex Optimization**
-[Linear Programs](Linear Programs)
-[Quadratic Programs](Quadratic Programs)
-[Semidefinite Programs](Semidefinite Programs)
+[Linear Programs](Linear_Programs)
+[Quadratic Programs](Quadratic_Programs)
+[Semidefinite Programs](Semidefinite_Programs)
 
 **Scenario Theory**
-[Scenario Theory](Scenario Theory)
+[Scenario Theory](Scenario_Theory)
 
 **Graphical Results**
 [In-built Graphics](Plotting)
