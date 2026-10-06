@@ -45,11 +45,11 @@ The variants relate to the general formulation as follows:
 - **Regularized:** $\rho = 0$ and $\zeta_i = 0$.
 
 How to select a variant:
-- **Web interface:** use the *Select Option* dropdown. It shows only the fields the selected variant uses.
+- **Web interface:** use the *Select Option* dropdown. It shows only the fields the selected variant uses, and the server ignores the parameters of the other variants.
 - **Relaxed options with $\rho = 0$:** the web interface keeps the slacks, so violations cost nothing; use $\rho > 0$.
 - **Python:** `solve_qp` adds slack variables when `include_slack=True`. With the default `include_slack=None`, it adds them whenever `rho != 0`.
 
-**Norm $p$.** Set it with the web field *p*, the JSON key `p`, or `norm_type` in Python; the default is 2. As for LPs, $x$ is a $d \times 1$ column, so only $p = 1$, $2$, `inf` and `fro` work. `fro` equals the 2-norm here. Other orders, such as $p = 3$, fail with `Unsupported matrix norm.`
+**Norm p.** Set it with the web field *p*, the JSON key `p`, or `norm_type` in Python; the default is 2. As for LPs, the term is the vector $p$-norm of $x - \bar{x}$: any $p \ge 1$, `inf`, or `fro` (the same as $p = 2$). It is added only when $\tau > 0$. With $p = 1$ or `inf` a QP solver such as OSQP can be used; other orders need a conic solver (MOSEK, CLARABEL, SCS).
 
 ## Inputs
 
@@ -57,36 +57,38 @@ How to select a variant:
 |---|---|---|---|---|
 | $d$, $\mathfrak{m}$, $\mathfrak{n}$ | integers | dimension fields *d*, 𝔪, 𝔫 | `n_x`, `rows_A`, `rows_G` | inferred |
 | $c$ | $d \times 1$ | *Edit c* | `c` | `c`: `(d, 1)` or `(d,)` |
-| $Q$ | $d \times d$, numeric | *Edit Q* (required) | `Q` | `Q`: `(d, d)` |
+| $Q$ | $d \times d$, no `delta` | *Edit Q* (required) | `Q` | `Q`: `(d, d)` |
 | $A(\delta)$ | $\mathfrak{m} \times d$, may use `delta[k]` | *Edit A(δ)* (symbolic mode) | `A_d` | callable `delta -> (m, d)` |
-| $b(\delta)$ | $\mathfrak{m} \times 1$, may use `delta[k]` | *Edit b(δ)* (symbolic mode) | `b_d` | callable `delta -> (m, 1)` |
+| $b(\delta)$ | $\mathfrak{m} \times 1$, may use `delta[k]` | *Edit b(δ)* (symbolic mode) | `b_d` | callable `delta -> (m, 1)` or `(m,)` |
 | $G$, $h$ | $\mathfrak{n} \times d$, $\mathfrak{n} \times 1$, numeric | *Edit G*, *Edit h* (when 𝔫 > 0) | `G`, `h` | arrays, or `np.array([])` for none |
 | $\tau$, $\rho$ | scalars ≥ 0; comma-separated lists in the web/JSON | *τ ≥ 0*, *ρ ≥ 0* | `tau`, `rho` | `tau`, `rho` (floats, default 0) |
 | $\bar{x}$ | $d \times 1$ | *Edit x̄* | `x_ref` | `x_ref`: scalar or `d` entries (default 0) |
-| $p$ | `1`, `2`, `inf`, `fro` | *p* | `p` | `norm_type` (default 2) |
+| $p$ | any number $\ge 1$, `inf`, `fro` | *p* | `p` | `norm_type` (default 2) |
 | $\beta$ | $0 < \beta < 1$ | *Confidence ... where β* | `confidence` | `beta` in `quantify_risk(k, N, beta)` |
 | scenarios | $N \times q$ (symbolic) or $N \times (\mathfrak{m}d + \mathfrak{m})$ (numeric) | *Scenarios* upload | separate file | `deltas`: 2-D `(N, q)` |
 
 ### Requirements on Q
 
-`solve_qp` checks $Q$ before solving and raises an `AssertionError` if either check fails:
+`solve_qp` checks $Q$ before solving and raises an `AssertionError` (`Q must be symmetric` or `Q must be positive semi-definite (eigenvalues: ...)`) if either check fails:
 
-- $Q$ must equal $Q^\top$ **exactly**.
-- All eigenvalues of $Q$, as computed by `np.linalg.eigvals`, must be $\ge 0$. There is **no tolerance**: a positive semidefinite matrix assembled in floating point (e.g. $D^\top D$ with $D$ rank-deficient) can have eigenvalues such as $-10^{-16}$ and fail the check.
+- $Q$ must equal $Q^\top$ up to a small tolerance.
+- The smallest eigenvalue of $Q$ must be $\ge 0$, again up to a small tolerance. Rank-deficient matrices assembled in floating point, such as $D^\top D$, whose zero eigenvalues come out as about $-10^{-16}$, are accepted.
+
+Both tolerances are $10^{-9}$ times the largest absolute entry of $Q$ (or $10^{-9}$ if all entries are below 1). See [QP.py](QP_weeds#validation-of-q) for details.
 
 To drop the quadratic term, use a zero matrix. The QP tab always requires a $d \times d$ matrix $Q$.
 
 ### Other rules (same as for LPs)
 
-- **Expressions.** Entries of $A(\delta)$ and $b(\delta)$ are expressions in `delta[0]`, …, `delta[q-1]`, indexed from 0. They may use numbers, `+ - * / // % **`, parentheses and `math.` functions such as `math.sin(delta[1])`. A bare `sin(...)` or `abs(...)` is rejected. $c$, $Q$, $G$ and $h$ are numeric.
-- **JSON entries.** In the program JSON, write every matrix entry as a string (`"0"`, `"1"`, `"-delta[0]*delta[2]"`). Plain JSON numbers are not accepted for `c`, `Q`, `A_d`, `b_d`, `G` or `h` in v1.0.
+- **Expressions.** Entries of $A(\delta)$ and $b(\delta)$ are numbers or expressions in `delta[0]`, …, `delta[q-1]`, indexed from 0. They may use `+ - * / // % **` (and `^` for power), parentheses, functions such as `sin`, `exp`, `sqrt` and `abs`, the constants `pi` and `e`, and `math.` functions such as `math.sin(delta[1])`; the full list is in [Linear Programs](Linear_Programs#writing-scenario-dependent-entries). $c$, $Q$, $G$ and $h$ cannot contain `delta`.
+- **JSON entries.** In the program JSON, entries may be plain numbers or quoted strings (`0`, `"1"`, `"-delta[0]*delta[2]"`); expressions must be quoted.
 - **Input modes.**
   - *Symbolic:* the scenario file is $N \times q$, with one scenario per row.
   - *Numeric:* row $i$ is $A(\delta_i)$ flattened row by row, followed by $b(\delta_i)$, so each row has $\mathfrak{m}d + \mathfrak{m}$ numbers. $d$ and $\mathfrak{m}$ must be given (`c` or `n_x`, and `rows_A`).
 
   Details and an example are in [Linear Programs](Linear_Programs#symbolic-and-numeric-input-modes).
 - **Sweeps.** Comma-separated values of $\rho$ and $\tau$ give $n_\tau n_\rho$ solves. The reported overall confidence is $1 - \beta n_\tau n_\rho$ (union bound).
-- **Python shapes.** `deltas` must be 2-D, `b_d` must return `(m, 1)` and `h` must be `(n, 1)`. A 1-D array is broadcast by CVXPY and silently changes the constraints.
+- **Python shapes.** `deltas` should be 2-D, `(N, q)`. `b_d` may return `(m, 1)` or `(m,)` and `h` may be `(n, 1)` or `(n,)`; both are reshaped to columns.
 
 `solve_qp(deltas, A_d, b_d, G, h, c, Q, tau=0.0, x_ref=np.array([0.0]), rho=0.0, norm_type=2, solver=None, include_slack=None)` returns `(x, zeta, cost, N, complexity, constraints, degeneracy)`:
 - `x` has shape `(d, 1)`.
@@ -96,7 +98,7 @@ See [QP.py](QP_weeds) for implementation details.
 
 ## Program JSON
 
-The program JSON uses the same keys as for LPs (see [Linear Programs](Linear_Programs#program-json)), with `"type": "QP"` and the extra required key `Q` ($d \times d$ array of strings). The keys are:
+The program JSON uses the same keys as for LPs (see [Linear Programs](Linear_Programs#program-json)), with `"type": "QP"` and the extra required key `Q` ($d \times d$ array of numbers or strings). The keys are:
 - `type`;
 - `mode`;
 - `option`, which is inferred from `rho`/`tau` if absent;
@@ -106,7 +108,7 @@ The program JSON uses the same keys as for LPs (see [Linear Programs](Linear_Pro
 - `n_x`, `rows_A` (required in numeric mode), `rows_G`;
 - `rho`, `tau`, `confidence`, `p`, `x_ref`.
 
-Optional fields that you do not use can simply be omitted.
+Optional fields that you do not use can be omitted or left empty (`[]`, `""` or `null`).
 
 ## Worked example: support vector machine on Iris petal features
 
@@ -168,9 +170,10 @@ Results table:
 - optimal cost 1.1765;
 - optimal x = (1.2941, 0.8235, −3.7882);
 - complexity 2;
-- risk bounds [0, 0.1441];
+- risk bounds [0.0000, 0.1441];
 - confidence 0.999999;
-- no degeneracy.
+- no degeneracy;
+- total constraints 150.
 
 ### In Python
 
@@ -203,14 +206,14 @@ w1, w2, b = x.ravel()
 print("x* = [w1, w2, b]:", x.ravel())
 print("cost (1/2)||w||^2:", cost, "| margin 2/||w||:", 2 / np.hypot(w1, w2))
 print("N =", N, "| k =", k, "| degenerate:", degenerate)
-print("risk bounds:", float(eps_L), float(eps_U))
+print("risk bounds:", eps_L, eps_U)
 ```
 
 Output (CVXPY 1.7.2, CLARABEL):
 
 ```text
-x* = [w1, w2, b]: [ 1.29411765  0.82352941 -3.78823529]
-cost (1/2)||w||^2: 1.1764705885340354 | margin 2/||w||: 1.3038404808749875
+x* = [w1, w2, b]: [ 1.29411765  0.82352941 -3.7882353 ]
+cost (1/2)||w||^2: 1.1764705890324765 | margin 2/||w||: 1.3038404805987853
 N = 150 | k = 2 | degenerate: False
 risk bounds: 0.0 0.14409952527843412
 ```
@@ -231,7 +234,7 @@ For numeric mode, use `data/program_numeric.json`, which has no `A_d`/`b_d` and 
 ## Other QP benchmarks
 
 - [`QP_cbf_robot_navigation_118d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/QP_cbf_robot_navigation_118d): trajectory of a point robot with double-integrator dynamics (20 steps) around a wall whose position is uncertain ($d = 118$, 320 hard constraints, $N = 500$).
-- [`QP_radiation_therapy_50d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/QP_radiation_therapy_50d): prostate brachytherapy plan under catheter-placement uncertainty, built on TROTS dose-influence data ($d = 50$, 80 dose constraints per scenario). It is a regularized QP with $\tau = 0.1$, and degeneracy is detected.
+- [`QP_radiation_therapy_50d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/QP_radiation_therapy_50d): prostate brachytherapy plan under catheter-placement uncertainty, built on TROTS dose-influence data ($d = 50$, 80 dose constraints per scenario). It is a regularized QP with $\tau = 0.1$. Degeneracy is detected: the published MOSEK result has $k = 5$, and the web interface shows such a result's risk bounds as [N/A, 0.1414].
 
 ## See also
 

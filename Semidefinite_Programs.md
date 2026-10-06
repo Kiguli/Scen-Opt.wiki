@@ -43,53 +43,53 @@ The variants relate to the general formulation as follows:
 - **Regularized:** $\rho = 0$ and $\zeta_i = 0$.
 
 The hard LMI is present in all four. How to select a variant:
-- **Web interface:** use the *Select Option* dropdown.
+- **Web interface:** use the *Select Option* dropdown. The server ignores the parameters of the variants that are not selected.
 - **Python:** `solve_sdp` adds slacks when `include_slack=True`. With the default `include_slack=None`, it adds them whenever `rho != 0`.
 
-**Norm $p$.** Set it with the web field *p*, the JSON key `p`, or `norm_type` in Python; the default is 2. In `solve_sdp`, $x$ is a 1-D vector, so the vector $p$-norm is used: any number $p \ge 1$ (for example 1, 1.5, 2 or 3), `inf`, or `fro` (equal to the 2-norm). Orders other than 1, 2 and `inf` need a solver with power-cone support, such as CLARABEL. `nuc` is not supported.
+**Norm p.** Set it with the web field *p*, the JSON key `p`, or `norm_type` in Python; the default is 2. As for LPs and QPs, the term is the vector $p$-norm of $x - \bar{x}$: any number $p \ge 1$ (for example 1, 1.5, 2 or 3), `inf`, or `fro` (the same as $p = 2$). It is added only when $\tau > 0$. Orders other than 1, 2 and `inf` need a solver with power-cone support, such as MOSEK, CLARABEL or SCS.
 
 ## Inputs
 
 | Symbol | Shape | Web interface | Program JSON key | `solve_sdp` argument |
 |---|---|---|---|---|
-| $d$ | integer $\ge 1$ | dimension field *d* | `n_x` | taken from `Q.shape` |
+| $d$ | integer $\ge 1$ | dimension field *d* | `n_x` | taken from the length of `c` |
 | $\mathfrak{m}$ | LMI size of the $F_j$ | dimension field 𝔪 | `lmi_size` | inferred from `F_d` |
 | $\mathfrak{n}$ | LMI size of the $E_j$ (0 = none) | dimension field 𝔫 | `lmi_e_size` | inferred from `E` |
 | $c$ | $d \times 1$ | *Edit c* | `c` | `c`: `(d, 1)` or `(d,)` |
-| $Q$ | $d \times d$, numeric | *Edit Q* | `Q` | `Q`: `(d, d)`, **required** |
+| $Q$ | $d \times d$, no `delta` | *Edit Q* (optional) | `Q` | `Q`: `(d, d)`, or `None`/empty for no quadratic term |
 | $F_0(\delta), \dots, F_d(\delta)$ | $d+1$ symmetric $\mathfrak{m} \times \mathfrak{m}$ matrices, may use `delta[k]` | *Edit F₀,…,d(δ)* (symbolic mode) | `F_d` | `F_d`: callable, `delta -> {"0": F0, ..., "d": Fd}` |
-| $E_0, \dots, E_d$ | $d+1$ symmetric $\mathfrak{n} \times \mathfrak{n}$ numeric matrices | *Edit E₀,…,d* (enabled when 𝔫 > 0) | `E` | `E`: dict `{"0": E0, ..., "d": Ed}`, or `None`/`{}` |
+| $E_0, \dots, E_d$ | $d+1$ symmetric $\mathfrak{n} \times \mathfrak{n}$ matrices, no `delta` | *Edit E₀,…,d* (enabled when 𝔫 > 0) | `E` | `E`: dict `{"0": E0, ..., "d": Ed}`, or `None`/`{}` |
 | $\tau$, $\rho$ | scalars ≥ 0; comma-separated lists in the web/JSON | *τ ≥ 0*, *ρ ≥ 0* | `tau`, `rho` | `tau`, `rho` (floats, default 0) |
-| $\bar{x}$ | $d \times 1$ | *Edit x̄* | `x_ref` | `x_ref`: scalar or **1-D** array of length `d` (default 0) |
+| $\bar{x}$ | $d \times 1$ | *Edit x̄* | `x_ref` | `x_ref`: scalar, or `d` entries as a 1-D array or a column (default 0) |
 | $p$ | see above | *p* | `p` | `norm_type` (default 2) |
 | $\beta$ | $0 < \beta < 1$ | *Confidence ... where β* | `confidence` | `beta` in `quantify_risk(k, N, beta)` |
 | scenarios | $N \times q$ (symbolic) or $N \times (d+1)\mathfrak{m}^2$ (numeric) | *Scenarios* upload | separate file | `deltas`: 2-D `(N, q)` |
 
 ### Matrix collections F and E
 
-Both collections are dictionaries keyed by the **strings** `"0"`, `"1"`, …, `"d"`:
+Both collections are dictionaries keyed by `"0"`, `"1"`, …, `"d"` (in Python, the integers `0, 1, …, d` work too):
 - key `"0"` holds the constant term ($F_0$ or $E_0$);
 - key `"j"` holds the matrix that multiplies $x_j$ (the $j$-th entry of $x$, `x[j-1]` in Python).
 
 In the web interface, the *Edit F₀,…,d(δ)* and *Edit E₀,…,d* buttons open a collection editor. It has one button per matrix, plus a box where you can paste the whole collection as JSON. The interface and the program loader require all $d+1$ matrices, each of the size set by 𝔪 (or 𝔫).
 
 - **Symmetry is checked exactly.** `solve_sdp` raises an `AssertionError` unless every evaluated $F_j(\delta_i)$ and every $E_j$ equals its transpose entry by entry. Write mirrored entries with identical expressions. For example, both off-diagonal entries of $F_3$ in the example below are `"0.3*delta[0]-2"`.
-- **$E$ is numeric only.** Its entries are read with `float()`, so `"0.5"` is accepted, while expressions such as `"1/2"` or `delta[k]` are not.
-- **$F$ entries.** Entries of $F_j(\delta)$ follow the expression rules described for LPs: `delta[0]`, …, `delta[q-1]` (indexed from 0), numbers, `+ - * / // % **`, parentheses and `math.` functions such as `math.cos(delta[0])`.
-- **JSON entries.** In the program JSON, write every entry of `c`, `Q` and `F_d` as a string, as the benchmark files do.
+- **E has no `delta`.** Its entries are numbers or constant expressions, so `0.5`, `"0.5"` and `"1/2"` are all accepted (the matrix editor accepts plain numbers only).
+- **F entries.** Entries of $F_j(\delta)$ follow the expression rules described for LPs: numbers, `delta[0]`, …, `delta[q-1]` (indexed from 0), `+ - * / // % **` and `^`, parentheses, functions such as `cos(delta[0])` or `math.cos(delta[0])`, and the constants `pi` and `e`; see [Linear Programs](Linear_Programs#writing-scenario-dependent-entries).
+- **JSON entries.** In the program JSON, entries of `c`, `Q`, `F_d` and `E` may be plain numbers or quoted strings; expressions must be quoted. The benchmark files quote every entry.
 
 ### Requirements on Q
 
-$Q$ must be a symmetric positive semidefinite $d \times d$ matrix. `solve_sdp` reads $d$ from `Q.shape` and checks symmetry and non-negative eigenvalues exactly, without tolerance.
+$Q$ must be a symmetric positive semidefinite $d \times d$ matrix. `solve_sdp` checks symmetry and non-negative eigenvalues with the same small tolerance as `solve_qp` (see [Quadratic Programs](Quadratic_Programs#requirements-on-q)), so rank-deficient matrices are accepted.
 
-**Enter $Q$ even when there is no quadratic term**: use a $d \times d$ zero matrix. In v1.0, the web interface accepts an empty $Q$ on the SDP tab, but the solve then fails with `1-dimensional array given. Array must be at least two-dimensional`.
+$Q$ is optional on the SDP tab: an empty $Q$ (or `None` in Python) means there is no quadratic term, which is the same as a $d \times d$ zero matrix. $d$ is read from the length of $c$.
 
 ### Notes for Python callers
 
 - `solve_sdp(deltas, F_d, E, c, Q, tau=0.0, x_ref=np.array([0.0]), rho=0.0, norm_type=2, solver=None, include_slack=None)` returns `(x, zeta, cost, N, complexity, constraints, degeneracy)`.
 - Unlike `solve_lp`/`solve_qp`, the solution `x` is a **1-D** array of shape `(d,)`.
-- Pass `x_ref` as a scalar or a 1-D array of length `d`. A `(d, 1)` column is broadcast against the 1-D variable into a $d \times d$ matrix, and the solution is silently wrong. The web interface always passes a 1-D vector.
-- `deltas` must be 2-D, with shape `(N, q)`.
+- Pass `x_ref` as a scalar or with `d` entries, as a 1-D array or a `(d, 1)` column; any other size raises `ValueError`.
+- `deltas` should be 2-D, with shape `(N, q)`. An empty `deltas` raises `ValueError`.
 - `cost` is the value of the full objective, including the $\tau$ and $\rho$ terms. The web interface reports $c^\top x^\ast + \tfrac12 x^{\ast\top} Q x^\ast$.
 
 See [SDP.py](SDP_weeds) for implementation details.
@@ -110,15 +110,15 @@ Comma-separated values of $\rho$ and $\tau$ give one solve per $(\tau, \rho)$ pa
 | `type` | yes | `"SDP"` |
 | `mode` | no | `"symbolic"` (default) or `"numeric"` |
 | `option` | no | `"robust"`, `"regularization"`, `"relaxation"` or `"regularization-relaxation"`. If absent, it is inferred from the first value of `rho` and `tau`, as for LPs. |
-| `c` | yes | $d \times 1$ array of strings |
-| `Q` | yes in practice (see above) | $d \times d$ array of strings |
-| `F_d` | symbolic mode | object `{"0": ..., "d": ...}` of $\mathfrak{m} \times \mathfrak{m}$ arrays of strings |
-| `E` | no | object `{"0": ..., "d": ...}` of numeric $\mathfrak{n} \times \mathfrak{n}$ arrays |
+| `c` | yes | $d \times 1$ array of numbers or strings |
+| `Q` | no | $d \times d$ array of numbers or strings; omit it (or leave it empty) for no quadratic term |
+| `F_d` | symbolic mode | object `{"0": ..., "d": ...}` of $\mathfrak{m} \times \mathfrak{m}$ arrays of numbers or expression strings |
+| `E` | no | object `{"0": ..., "d": ...}` of $\mathfrak{n} \times \mathfrak{n}$ arrays of numbers or constant expressions |
 | `n_x`, `lmi_size`, `lmi_e_size` | `lmi_size` in numeric mode | integers $d$, $\mathfrak{m}$, $\mathfrak{n}$. If `c`, `F_d["0"]` or `E["0"]` are present, the dimensions are taken from their shapes. |
-| `rho`, `tau`, `confidence`, `p` | no | strings, e.g. `"1.0"`, `"0"`, `"1e-06"`, `"2"` |
+| `rho`, `tau`, `confidence`, `p` | no (but β must be set before solving) | strings, e.g. `"1.0"`, `"0"`, `"1e-06"`, `"2"` |
 | `x_ref` | no | $d \times 1$ array |
 
-Optional fields that you do not use can simply be omitted.
+Optional fields that you do not use can be omitted or left empty (`[]`, `""`, `{}` or `null`).
 
 ## Worked example: LPV stability via a common Lyapunov function
 
@@ -190,11 +190,12 @@ the program data are:
 
 Results table:
 - optimal cost −9.8439;
-- optimal x = (10.6747, 1.3008, 9.0132);
+- optimal x = (10.6747, 1.3008, 9.0131);
 - complexity 1;
-- risk bounds [0, 0.1858];
+- risk bounds [0.0000, 0.1858];
 - confidence 0.999999;
-- no degeneracy.
+- no degeneracy;
+- total constraints 101 (the 100 scenario LMIs plus the hard LMI).
 
 ### In Python
 
@@ -228,16 +229,16 @@ print("objective incl. rho*sum(zeta):", cost)
 print("c'x + x'Qx/2:", c.ravel() @ x + 0.5 * x @ Q @ x)
 print("largest slack zeta_i:", zeta.max())
 print("N =", N, "| k =", k, "| degenerate:", degenerate)
-print("risk bounds:", float(eps_L), float(eps_U))
+print("risk bounds:", eps_L, eps_U)
 ```
 
 Output (CVXPY 1.7.2, CLARABEL):
 
 ```text
-x* = [p11, p12, p22]: [10.67470842  1.30080402  9.01317746]
-objective incl. rho*sum(zeta): -9.843942935103316
-c'x + x'Qx/2: -9.843942936751294
-largest slack zeta_i: 1.7768314359853254e-11
+x* = [p11, p12, p22]: [10.67473652  1.30076817  9.01314939]
+objective incl. rho*sum(zeta): -9.843942911792748
+c'x + x'Qx/2: -9.843942933747922
+largest slack zeta_i: 2.5493322288272623e-10
 N = 100 | k = 1 | degenerate: False
 risk bounds: 0.0 0.18583116631314622
 ```
@@ -247,14 +248,14 @@ risk bounds: 0.0 0.18583116631314622
 The Lyapunov matrix found is
 
 ```math
-P^\ast \approx \begin{bmatrix} 10.6747 & 1.3008 \\ 1.3008 & 9.0132 \end{bmatrix},
+P^\ast \approx \begin{bmatrix} 10.6747 & 1.3008 \\ 1.3008 & 9.0131 \end{bmatrix},
 ```
 
 with eigenvalues of about 8.30 and 11.39.
 
 - **MOSEK:** the stored MOSEK result in `results/metrics.json` is $x^\ast = [10.6745,\ 1.3010,\ 9.0133]$.
 - **Slacks:** all slacks are zero up to solver accuracy. With $\rho = 1$, the relaxed solution therefore satisfies every sampled LMI, and it coincides with the robust solution.
-- **Complexity:** $k = 1$. Only the LMI of the smallest sample, $\delta \approx -0.187$, is active (its largest eigenvalue is about $-2 \times 10^{-8}$). For every other sample, the largest eigenvalue of $A(\delta_i)^\top P^\ast + P^\ast A(\delta_i)$ is $-0.0245$ or lower.
+- **Complexity:** $k = 1$. Only the LMI of the smallest sample, $\delta \approx -0.187$, is active (its largest eigenvalue is about $-4 \times 10^{-8}$). For every other sample, the largest eigenvalue of $A(\delta_i)^\top P^\ast + P^\ast A(\delta_i)$ is $-0.0245$ or lower.
 - **Risk:** with confidence at least $1 - 10^{-6}$, the probability that a new $\delta$ from the same distribution violates $A(\delta)^\top P^\ast + P^\ast A(\delta) \preceq 0$ is at most $\overline{\varepsilon} = 0.1858$.
 
 **Sweeping $\rho$.** Entering `ρ = 0.01, 0.1, 1` in the web interface gives:
@@ -262,8 +263,8 @@ with eigenvalues of about 8.30 and 11.39.
 | $\rho$ | $x^\ast$ | scenarios with $\zeta_i > 0$ | $k$ | $[\underline{\varepsilon}, \overline{\varepsilon}]$ |
 |---|---|---|---|---|
 | 0.01 | (10.6536, 1.2776, 9.0455) | 7 | 8 | [0, 0.3137] |
-| 0.1 | (10.6747, 1.3008, 9.0132) | 0 | 1 | [0, 0.1858] |
-| 1 | (10.6747, 1.3008, 9.0132) | 0 | 1 | [0, 0.1858] |
+| 0.1 | (10.6747, 1.3009, 9.0132) | 0 | 1 | [0, 0.1858] |
+| 1 | (10.6747, 1.3008, 9.0131) | 0 | 1 | [0, 0.1858] |
 
 The overall confidence is reported as $1 - 3 \times 10^{-6} = 0.999997$.
 
@@ -282,7 +283,8 @@ For numeric mode, use `data/program_numeric.json`, which has no `F_d` and declar
 - [`SDP_Quadratic_Stability_6d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/SDP_Quadratic_Stability_6d): common Lyapunov matrix for a 3-state coupled oscillator with two uncertain parameters ($d = 6$, $N = 500$, hard constraint $P \succeq 0.01 \mathbb{I}$).
 - [`SDP_covariance_wine_15d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/SDP_covariance_wine_15d): minimum-trace covariance matrix that dominates subsample covariances of the UCI Wine data, 5 features ($d = 15$, $N = 178$).
 - [`SDP_ellipsoid_enclosure_15d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/SDP_ellipsoid_enclosure_15d): tightest ellipsoid, in the trace sense, containing the UCI Breast Cancer Wisconsin data, 5 features ($d = 15$, $N = 569$, scalar scenario LMIs with $\mathfrak{m} = 1$).
-- [`SDP_LPV_stability_3d_numeric`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/SDP_LPV_stability_3d_numeric): numeric-mode data for the LPV example above. Use its `data/program_numeric.json` with its `data/scenarios.csv`, which holds the 16-column numeric rows.
+
+The numeric-mode files of the LPV example are in its own folder (`data/program_numeric.json` and `data/scenarios_numeric.csv`, described above).
 
 ## See also
 

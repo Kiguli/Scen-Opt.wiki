@@ -2,7 +2,7 @@
 
 You can use the hosted web app at https://scen-opt.woodingben.com without installing anything. Run Scen-Opt on your own machine when:
 
-- your problems take a long time to solve;
+- your problems take a long time to solve (on the hosted app, a solve that runs for more than 30 s shows a note that links to this page);
 - your data must not leave your computer;
 - you need solvers that are not installed on the server;
 - you want to use the Python API.
@@ -16,7 +16,7 @@ There are two ways to run it locally:
 
 ### Requirements
 
-- **Python 3.12.** The Docker image (`python:3.12-slim`) and the CI test workflow both use 3.12, and the README asks for Python 3.12 or newer.
+- **Python 3.10 or newer; 3.12 is recommended.** The Docker image (`python:3.12-slim`) and the CI test workflow both use 3.12. The examples on this wiki were also run with Python 3.10.
 - `git` and `pip`.
 - On minimal Linux systems, a compiler toolchain may be needed if a package has no prebuilt wheel for your platform. The Dockerfile installs `gcc`, `g++`, `gfortran`, `libopenblas-dev`, `git` and `cmake` for this purpose.
 
@@ -73,14 +73,22 @@ To see which solvers CVXPY finds:
 python -c "import cvxpy as cp; print(cp.installed_solvers())"
 ```
 
-With only `requirements.txt` installed, this prints `['CLARABEL', 'MOSEK', 'OSQP', 'SCIPY', 'SCS']`. The web interface lists the same solvers, filtered by the active tab. For example, OSQP and SCIPY are shown for QPs only, so the LP tab offers CLARABEL, MOSEK and SCS. CLARABEL is the first entry and is selected by default.
+With only `requirements.txt` installed, this prints `['CLARABEL', 'MOSEK', 'OSQP', 'SCIPY', 'SCS']`. The web interface lists the same solvers, filtered by the active tab:
+
+| Tab | Solvers offered (only `requirements.txt` installed) |
+|---|---|
+| LP | CLARABEL, MOSEK, SCIPY, SCS |
+| QP | CLARABEL, MOSEK, OSQP, SCS |
+| SDP | CLARABEL, MOSEK, SCS |
+
+SCIPY solves LPs only and OSQP solves QPs only. Neither can handle the second-order or power cone that the regularization term adds for $p \ne 1, \infty$ (including the default $p = 2$). The QP tab then hides OSQP; the LP tab still lists SCIPY, but the solve fails, so use $p = 1$ or `inf` with SCIPY. CLARABEL is the first entry and is selected by default. See [Miscellaneous.py](Misc_weeds#solver_capabilities) for how the list is built.
 
 ### MOSEK licence
 
 MOSEK is the recommended solver: it is the most stable for these problems, and all published results were computed with it. It is a commercial solver. Academic licences are free; see [mosek.com/products/academic-licenses](https://www.mosek.com/products/academic-licenses/). There are three ways to give Scen-Opt a licence:
 
 - **In the web interface.** When **MOSEK** is selected and you press **Solve**, a *MOSEK License Required* dialog opens. It has two options:
-  - **Upload & Solve.** Choose your `mosek.lic` file. The server writes it to a temporary directory and runs the solve in a separate Python process that reads the licence from there. The directory is deleted afterwards. The browser keeps the licence in session storage, so later solves in the same session skip the dialog. While a licence is cached, a "mosek.lic cached" badge with a **× Clear** button appears under the solver menu.
+  - **Upload & Solve.** Choose your `mosek.lic` file. The server writes it to a temporary directory and runs the solve in a separate Python process that reads the licence from there. That process runs the same solve code as every other solve, so the results are reported in the same way. The directory is deleted afterwards. The browser keeps the licence in session storage, so later solves in the same session skip the dialog. While a licence is cached, a "mosek.lic cached" badge with a **× Clear** button appears under the solver menu.
   - **I have a local license.** Nothing is uploaded. MOSEK looks for a licence in its usual places: the default location `~/mosek/mosek.lic`, or the file named by the `MOSEKLM_LICENSE_FILE` environment variable of the process that started the server.
 - **From Python.** MOSEK uses the same default location or `MOSEKLM_LICENSE_FILE`.
 - **With Docker.** See [Docker and MOSEK](#mosek-licence-in-docker) below.
@@ -111,7 +119,7 @@ Then open http://127.0.0.1:5001. With this command, debug mode is off.
 > - start Scen-Opt on another port;
 > - turn off AirPlay Receiver in System Settings.
 
-The development server is meant for one user on one machine. To serve Scen-Opt to other people, use a production WSGI server. The Docker image uses Gunicorn with the following command (install it first with `pip install gunicorn`):
+The development server is meant for one user on one machine. To serve Scen-Opt to other people, use a production WSGI server. The Docker image runs Gunicorn with the equivalent of the following command (install it first with `pip install gunicorn`):
 
 ```bash
 gunicorn --bind 0.0.0.0:5000 --workers 2 --timeout 7200 app:app
@@ -128,7 +136,7 @@ pip install pytest
 python -m pytest tests/ -v
 ```
 
-`pyproject.toml` sets the test path and puts the repository root on the Python path. At the time of writing, the suite has 52 tests and takes a few minutes, because many tests call the solvers. GitHub Actions runs the tests on Python 3.12 for every push and pull request.
+`pyproject.toml` sets the test path and puts the repository root on the Python path. At the time of writing, the suite has 82 tests and took about 25 s on a laptop; most of that time is spent in the solvers. GitHub Actions runs the tests on Python 3.12 for every push and pull request.
 
 ### Run the benchmark scripts
 
@@ -136,16 +144,18 @@ Each folder under [`benchmarks/`](https://github.com/Kiguli/Scen-Opt/tree/master
 
 ```bash
 cd benchmarks/LP_half_width_2d
-python run.py      # solve and print the results
-python plot.py     # draw the figure (needs matplotlib)
+python run.py                     # solve with MOSEK (the default) and print the results
+python run.py --solver CLARABEL   # solve with another installed solver
+python plot.py                    # draw the figure (needs matplotlib)
 ```
 
-- **`run.py` uses MOSEK.** Every `run.py` calls the solver with `solver='MOSEK'`. Without a MOSEK licence, change that argument to another installed solver, e.g. `'CLARABEL'`. With that change, `LP_half_width_2d/run.py` reproduces the published numbers: half-width 0.498310, $k = 2$, risk bounds [0.0000, 0.2085].
+- **Choosing the solver.** Every `run.py` takes `--solver` (default `MOSEK`, which produced the published results). Without a MOSEK licence, pass another installed solver, e.g. `--solver CLARABEL`. With CLARABEL, `LP_half_width_2d/run.py` reproduces the published numbers: half-width 0.498310, $k = 2$, risk bounds [0.0000, 0.2085] at 99.9999% confidence.
 - **`run.py` overwrites the committed results.** It writes `results/metrics.json` and `results/solution.csv`.
-- **Some scripts need extra packages** that `requirements.txt` does not include:
-  - every `plot.py` needs `matplotlib`;
-  - the `generate.py` scripts of the Wine and Breast Cancer benchmarks need `scikit-learn`;
-  - the Portfolio benchmark's `generate.py` needs `yfinance`.
+- **Some scripts need extra packages** that `requirements.txt` deliberately does not include. Each script names them in a comment at the top, with the `pip install` command:
+  - every `plot.py`, `plot_data_only.py` and `animate.py` needs `matplotlib`;
+  - the `generate.py` scripts of the Wine and Breast Cancer benchmarks (`SDP_covariance_wine_15d`, `SDP_ellipsoid_enclosure_15d`) need `scikit-learn`;
+  - the Portfolio benchmark's `generate.py` needs `yfinance`;
+  - the Radiation Therapy benchmark's `generate.py` needs `mat73`.
 
 You do not need to run the scripts to use a benchmark in the web interface. Each `data/` folder has ready-to-upload program files; see [First Example: Web Interface](Web_Example).
 
@@ -166,13 +176,9 @@ Then open http://localhost:5000 (on macOS, http://127.0.0.1:5000; see the note a
 | Tag | Contents |
 |---|---|
 | `latest` | The current `master` branch |
-| `v1.0`, and so on | One tag per release. Use a release tag for an exact, reproducible version, e.g. `docker run -p 5000:5000 ghcr.io/kiguli/scen-opt:v1.0` (available once v1.0 is released). |
+| `v1.0`, and so on | One tag per release. Use a release tag for an exact, reproducible version, e.g. `docker run -p 5000:5000 ghcr.io/kiguli/scen-opt:v1.0`. |
 
-**Platform.** The published image is built for `linux/amd64` only. On ARM machines, such as Apple-silicon Macs, add `--platform linux/amd64` so that Docker runs it under emulation:
-
-```bash
-docker run --platform linux/amd64 -p 5000:5000 ghcr.io/kiguli/scen-opt:latest
-```
+**Platform.** The published image is built for both `linux/amd64` (x86_64) and `linux/arm64`, so it runs natively on ARM machines such as Apple-silicon Macs. No `--platform` flag is needed.
 
 **What the image contains:**
 
@@ -203,11 +209,10 @@ When the licence dialog appears, choose **I have a local license**. Alternativel
 
 ### More Gunicorn workers
 
-The image starts Gunicorn with 2 workers. To use more, give the full start command after the image name:
+The image starts Gunicorn with 2 workers, set through the environment variable `GUNICORN_CMD_ARGS="--workers 2"`. To use more, override that variable:
 
 ```bash
-docker run -p 5000:5000 ghcr.io/kiguli/scen-opt:latest \
-  gunicorn --bind 0.0.0.0:5000 --workers 4 --timeout 7200 app:app
+docker run -p 5000:5000 -e GUNICORN_CMD_ARGS="--workers 4" ghcr.io/kiguli/scen-opt:latest
 ```
 
 ### Build the image yourself

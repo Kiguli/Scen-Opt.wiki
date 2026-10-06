@@ -47,15 +47,17 @@ Each variant is a special case of the formulation above. The hard constraints $G
 
 How the variant is selected:
 
-- **Web interface:** the *Select Option* dropdown sets the variant, and it shows only the parameters that variant uses ($\tau$, $\bar{x}$ and $p$ for regularization; $\rho$ for relaxation). Changing the option clears $\tau$, $\rho$, $p$ and $\bar{x}$.
+- **Web interface:** the *Select Option* dropdown sets the variant, and it shows only the parameters that variant uses ($\tau$, $\bar{x}$ and $p$ for regularization; $\rho$ for relaxation). Changing the option clears $\tau$, $\rho$, $p$ and $\bar{x}$. The selected variant also decides which parameters the server uses: for *Robust* and *Regularization* $\rho$ is ignored, and for *Robust* and *Relaxation* $\tau$ is ignored, even if a hidden field still holds a value. Ignored fields are neither applied nor swept.
 - **Relaxed options with $\rho = 0$:** the slacks are kept even when $\rho = 0$. The scenario constraints can then be violated at no cost, and an LP is usually unbounded. The error column then shows `LP did not solve to optimality. Status: unbounded, ...`. Use $\rho > 0$.
-- **Python:** `solve_lp` has no `option` argument. Slack variables are added when `include_slack=True`. With the default `include_slack=None`, they are added whenever `rho != 0`. The regularization term is active whenever `tau > 0`.
+- **Python:** `solve_lp` has no `option` argument. Slack variables are added when `include_slack=True`. With the default `include_slack=None`, they are added whenever `rho != 0`. The regularization term is added only when `tau > 0`, so with `tau = 0` the program is a pure LP.
 
 ### Regularization norm
 
-You can set the norm $p$ in the web field *p*, in the JSON key `p`, or with the Python argument `norm_type`. If you leave it empty, $p = 2$. The web field accepts a single number $\ge 1$, `inf` or `fro`.
+You can set the norm $p$ in the web field *p*, in the JSON key `p`, or with the Python argument `norm_type`. If you leave it empty, $p = 2$. The web field accepts a single number $p \ge 1$, `inf` or `fro`; a value below 1 is rejected with `p (norm order) must be at least 1`.
 
-For LPs (and QPs), the decision variable is stored as a $d \times 1$ column, and CVXPY evaluates the norm as a matrix norm. For a column vector, $p = 1$, $2$ and `inf` give the usual vector norms, and `fro` equals the 2-norm. **Other orders, for example $p = 3$, fail** with the error `Unsupported matrix norm.` In Python, use `norm_type=1`, `2`, `np.inf` or `'fro'`.
+The term is the vector $p$-norm of $x - \bar{x}$, so any order $p \ge 1$ works (for example 1, 1.5, 2, 3 or `inf`), and `fro` is the same as $p = 2$. In Python, pass `norm_type=1`, `2`, `3`, `np.inf`, `'fro'` and so on.
+
+The norm decides which solvers can be used. With $p = 1$ or `inf` the term is linear, so the program stays an LP. With $p = 2$ (or `fro`) it adds a second-order cone, and other orders add power cones; these need a conic solver such as MOSEK, CLARABEL or SCS. Without regularization ($\tau = 0$) the term is left out entirely.
 
 ## Inputs
 
@@ -68,9 +70,9 @@ For LPs (and QPs), the decision variable is stored as a $d \times 1$ column, and
 | $\mathfrak{n}$ | integer $\ge 0$ | dimension field 𝔫 | `rows_G` | inferred from `G` |
 | $c$ | $d \times 1$ | *Edit c* | `c` | `c`: array `(d, 1)` or `(d,)` |
 | $A(\delta)$ | $\mathfrak{m} \times d$, may use `delta[k]` | *Edit A(δ)* (symbolic mode only) | `A_d` | `A_d`: callable, `delta -> (m, d)` array |
-| $b(\delta)$ | $\mathfrak{m} \times 1$, may use `delta[k]` | *Edit b(δ)* (symbolic mode only) | `b_d` | `b_d`: callable, `delta -> (m, 1)` array |
+| $b(\delta)$ | $\mathfrak{m} \times 1$, may use `delta[k]` | *Edit b(δ)* (symbolic mode only) | `b_d` | `b_d`: callable, `delta -> (m, 1)` or `(m,)` array |
 | $G$ | $\mathfrak{n} \times d$, numeric | *Edit G* (enabled when 𝔫 > 0) | `G` | `G`: array `(n, d)`, or `np.array([])` |
-| $h$ | $\mathfrak{n} \times 1$, numeric | *Edit h* (enabled when 𝔫 > 0) | `h` | `h`: array `(n, 1)`, or `np.array([])` |
+| $h$ | $\mathfrak{n} \times 1$, numeric | *Edit h* (enabled when 𝔫 > 0) | `h` | `h`: array `(n, 1)` or `(n,)`, or `np.array([])` |
 | scenarios | see [input modes](#symbolic-and-numeric-input-modes) | *Scenarios* upload box | separate file | `deltas`: 2-D array `(N, q)` |
 
 ### Parameters
@@ -81,13 +83,13 @@ For LPs (and QPs), the decision variable is stored as a $d \times 1$ column, and
 | $\bar{x}$ | *Edit x̄* ($d \times 1$) | `x_ref` | `x_ref`: scalar (applied to every entry) or `d` entries | 0 |
 | $p$ | *p* | `p` | `norm_type` | 2 |
 | $\rho$ | *ρ ≥ 0* (comma-separated list allowed) | `rho` | `rho` (float) | 0 |
-| $\beta$ | *Confidence ... where β* | `confidence` | `beta` argument of `quantify_risk(k, N, beta)` | none; choose $0 < \beta < 1$, e.g. `1e-06` |
+| $\beta$ | *Confidence ... where β* | `confidence` | `beta` argument of `quantify_risk(k, N, beta)` | none; required, with $0 < \beta < 1$, e.g. `1e-06` |
 | solver | *Solver* dropdown | not stored | `solver`, e.g. `"CLARABEL"` | CVXPY's choice (`None`) |
 
 ### Notes for Python callers
 
-- `deltas` must be 2-D, with shape `(N, q)`, even when $q = 1$, because the expressions index `delta[k]`. For example, use `np.loadtxt(path, delimiter=",", ndmin=2)`.
-- `b_d(delta)` must return a column of shape `(m, 1)`, and `h` must have shape `(n, 1)`. A 1-D array is broadcast against the `(m, 1)` product $A(\delta_i)x$ and silently changes the constraints. For example, a 1-D `b_d` in the example below returns a wrong interval.
+- `deltas` should be 2-D, with shape `(N, q)`, even when $q = 1$. For example, use `np.loadtxt(path, delimiter=",", ndmin=2)`. (A 1-D array also works with the string parser, because `delta[0]` of a scalar scenario is the scalar itself, but your own callables then receive scalars.) An empty `deltas` raises `ValueError`.
+- `b_d(delta)` and `h` are reshaped to columns, so `(m, 1)` and `(m,)` give the same constraints.
 - Hard constraints are used only when both `G` and `h` are non-empty.
 - `x_ref` must contain either 1 or `d` entries; any other size raises a `ValueError`.
 - `solve_lp(deltas, A_d, b_d, G, h, c, tau=0.0, x_ref=np.array([0.0]), rho=0.0, norm_type=2, solver=None, include_slack=None)` returns `(x, zeta, cost, N, complexity, constraints, degeneracy)`:
@@ -100,15 +102,16 @@ For LPs (and QPs), the decision variable is stored as a $d \times 1$ column, and
 
 ### Writing scenario-dependent entries
 
-In symbolic mode, each entry of $A(\delta)$ and $b(\delta)$ is a string expression in the components `delta[0]`, `delta[1]`, …, `delta[q-1]` of a scenario. Indexing starts at 0: `delta[0]` is the first column of the scenario file. Expressions are evaluated by a restricted parser, which allows:
+In symbolic mode, each entry of $A(\delta)$ and $b(\delta)$ is a number or a string expression in the components `delta[0]`, `delta[1]`, …, `delta[q-1]` of a scenario. Indexing starts at 0: `delta[0]` is the first column of the scenario file. Expressions are evaluated by a restricted parser, which allows:
 
-- numbers, `+ - * / // % **`, unary minus and parentheses;
+- numbers, `+ - * / // % **`, unary minus and parentheses; `^` also means power, as in SymPy, with the precedence of `**`;
 - `delta[k]`;
-- functions and constants of Python's `math` module, written with the prefix, e.g. `math.sin(delta[1])`, `math.exp(-delta[0])` or `math.pi * delta[2]`.
+- the functions `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `log`, `ln`, `log10`, `log2`, `sqrt`, `abs`, `Abs`, `floor`, `ceil`, `ceiling`, `min`, `Min`, `max` and `Max`, and the constants `pi`, `e` and `E`, e.g. `sin(delta[1])`, `exp(-delta[0])`, `pi * delta[2]` or `delta[0]^2`;
+- functions and constants of Python's `math` module with the `math.` prefix, e.g. `math.sin(delta[1])`.
 
-Anything else is rejected. For example, a bare `sin(delta[1])` gives the error `disallowed name: sin`, and so does `abs(...)` (use `math.fabs(...)` instead). The matrices $c$, $G$ and $h$ must not contain `delta`.
+Anything else is rejected; for example `sec(delta[1])` gives the error `disallowed name: sec`. The matrices $c$, $G$ and $h$ must not contain `delta`; in a program file they may hold numbers or constant expressions such as `"1/2"`.
 
-In the program JSON, write **every matrix entry as a string**, constants included (`"0"`, `"1.5"`, `"delta[0]"`), as the benchmark files do. Plain JSON numbers are not accepted for `c`, `A_d`, `b_d`, `G` or `h` in v1.0.
+In the program JSON, entries may be plain numbers or quoted strings: `[[0], [1]]` and `[["0"], ["1"]]` are equivalent. The benchmark files quote every entry. Expressions must be quoted (`"delta[0]"`, `"-delta[0]*delta[2]"`).
 
 ### Symbolic and numeric input modes
 
@@ -134,16 +137,16 @@ A program file holds everything except the scenarios and the solver. Load it wit
 | `type` | yes | `"LP"` |
 | `mode` | no | `"symbolic"` (default) or `"numeric"` |
 | `option` | no | `"robust"`, `"regularization"`, `"relaxation"` or `"regularization-relaxation"`. If absent, it is inferred from the first value of `rho` and `tau`: both > 0 gives `regularization-relaxation`, only `rho` > 0 gives `relaxation`, only `tau` > 0 gives `regularization`, otherwise `robust`. |
-| `c` | yes | $d \times 1$ array of strings |
-| `A_d`, `b_d` | symbolic mode | $\mathfrak{m} \times d$ and $\mathfrak{m} \times 1$ arrays of strings |
-| `G`, `h` | no (both or neither) | $\mathfrak{n} \times d$ and $\mathfrak{n} \times 1$ arrays of strings |
+| `c` | yes | $d \times 1$ array of numbers or strings |
+| `A_d`, `b_d` | symbolic mode | $\mathfrak{m} \times d$ and $\mathfrak{m} \times 1$ arrays of numbers or expression strings |
+| `G`, `h` | no (both or neither) | $\mathfrak{n} \times d$ and $\mathfrak{n} \times 1$ arrays of numbers or strings |
 | `n_x`, `rows_A`, `rows_G` | `rows_A` in numeric mode | integers $d$, $\mathfrak{m}$, $\mathfrak{n}$. When `c`, `A_d` or `G` are present, the dimensions are taken from their shapes. |
 | `rho`, `tau` | no | strings, e.g. `"0"` or `"0.1, 1, 10"` |
-| `confidence` | no | β as a string, e.g. `"1e-06"` |
-| `p` | no | `"1"`, `"2"`, `"inf"` or `"fro"` |
+| `confidence` | no, but β must be set before solving | β, e.g. `"1e-06"`, strictly between 0 and 1 |
+| `p` | no | a number $\ge 1$ (e.g. `"1"`, `"2"`, `"3"`), `"inf"` or `"fro"` |
 | `x_ref` | no | $d \times 1$ array, e.g. `[["0"], ["0"]]` |
 
-Optional fields that a problem does not use can simply be omitted. For the robust option, leave `tau` and `rho` at `"0"` or omit them.
+Optional fields that a problem does not use can be omitted or left empty (`[]`, `""` or `null`), e.g. `"G": []`. For the robust option, leave `tau` and `rho` at `"0"` or omit them.
 
 ## Worked example: smallest enclosing interval
 
@@ -190,9 +193,10 @@ The results table shows:
 - optimal cost 0.4983;
 - optimal x = (0.5006, 0.4983);
 - complexity 2;
-- risk bounds [0, 0.2085];
+- risk bounds [0.0000, 0.2085];
 - confidence 0.999999;
-- no degeneracy.
+- no degeneracy;
+- total constraints 100 (the 100 scenario constraints; there are no hard constraints).
 
 ### In Python
 
@@ -224,24 +228,23 @@ eps_L, eps_U = quantify_risk(k, N, beta=1e-6)
 print("x* = [center, half-width]:", x.ravel())
 print("cost:", cost)
 print("N =", N, "| k =", k, "| degenerate:", degenerate)
-print("risk bounds:", float(eps_L), float(eps_U))
+print("risk bounds:", eps_L, eps_U)
 ```
 
 Output (CVXPY 1.7.2, CLARABEL):
 
 ```text
-Discarded 1 spuriously screened constraint(s) (strictly slack, near-threshold duals); remaining support scenarios are irreducible: non-degenerate.
 x* = [center, half-width]: [0.5006347  0.49830997]
-cost: 0.49830996866324617
+cost: 0.498309968245085
 N = 100 | k = 2 | degenerate: False
 risk bounds: 0.0 0.20852406037505716
 ```
 
-The first line is an informational message from the support-list computation (see [Miscellaneous.py](Misc_weeds)). The JSON is not required: you can replace the `A_d`, `b_d` and `c` lines with hand-written Python objects and get the same result:
+The JSON is not required: you can replace the `A_d`, `b_d` and `c` lines with hand-written Python objects and get the same result:
 
 ```python
 A_d = lambda delta: np.array([[-1.0, -1.0], [1.0, -1.0]])
-b_d = lambda delta: np.array([[delta[0]], [-delta[0]]])   # (2, 1), not 1-D
+b_d = lambda delta: np.array([[delta[0]], [-delta[0]]])   # (2, 1)
 c = np.array([[0.0], [1.0]])
 ```
 
@@ -268,7 +271,7 @@ Select option *Relaxation* and enter `ρ = 0.02, 0.1, 1`. The tool then solves t
 
 | $\rho$ | half-width $w$ | violated points | $k$ | $[\underline{\varepsilon}, \overline{\varepsilon}]$ |
 |---|---|---|---|---|
-| 0.02 | 0.2737 | 50 | 50 | [0.2367, 0.7638] |
+| 0.02 | 0.2736 | 50 | 50 | [0.2367, 0.7638] |
 | 0.1 | 0.4644 | 10 | 10 | [0, 0.3432] |
 | 1 | 0.4983 | 0 | 2 | [0, 0.2085] |
 
@@ -279,8 +282,8 @@ A small $\rho$ makes it cheap to leave points outside, so the interval shrinks a
 Each benchmark's README describes the problem, its matrices and the expected results.
 
 - [`LP_growth_bound_12d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/LP_growth_bound_12d): data-driven growth bound for a finite abstraction of 3-D vehicle dynamics, from 3127 sampled transitions. Robust LP with $d = 12$; degeneracy is detected.
-- [`LP_inventory_11d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/LP_inventory_11d): daily ordering of 5 perishable products under uncertain yield, demand and packing, with budget and warehouse limits ($d = 11$, $N = 500$).
-- [`LP_portfolio_cvar_13d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/LP_portfolio_cvar_13d): CVaR (95%) portfolio over 8 ETFs, using historical returns from Yahoo Finance ($d = 13$, $N = 1255$).
+- [`LP_inventory_11d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/LP_inventory_11d): daily ordering of 5 perishable products under uncertain yield, demand and packing, with budget and warehouse limits ($d = 11$, $N = 500$). The slacks are part of $x$ and their penalty is built into $c$, so the program files use *Robust* with $\rho = 0$.
+- [`LP_portfolio_cvar_13d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/LP_portfolio_cvar_13d): CVaR (95%) portfolio over 8 ETFs, using historical returns from Yahoo Finance ($d = 13$, $N = 1255$). As in the inventory benchmark, the penalty $\rho = 0.015936$ is built into $c$ and the program files use $\rho = 0$.
 - [`LP_power_dispatch_120d`](https://github.com/Kiguli/Scen-Opt/tree/master/benchmarks/LP_power_dispatch_120d): 24-hour dispatch of 3 thermal generators with uncertain wind and solar output ($d = 120$, 330 hard constraints).
 
 Each of these benchmarks ships `data/program_symbolic.json` with `data/scenarios.csv`, and `data/program_numeric.json` with `data/scenarios_numeric.csv`.

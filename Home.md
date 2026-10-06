@@ -38,14 +38,14 @@ subject to $A(\delta_i)\ x + b(\delta_i) \le \zeta_i$ for $i = 1,\ldots,N$ (scen
 - **SDP** uses linear matrix inequalities. The scenario constraints are $F_0(\delta_i) + \sum_{j=1}^{d} x_j F_j(\delta_i) \preceq 0$ (or $\preceq \zeta_i I$ when relaxed), and the hard constraint is $E_0 + \sum_{j=1}^{d} x_j E_j \preceq 0$. See [Semidefinite Programs](Semidefinite_Programs).
 - **LP** details are in [Linear Programs](Linear_Programs).
 
-Relaxation lets the solution violate some scenarios at a cost of $\rho$ per unit of violation. Regularization pulls the solution towards a reference point $\bar{x}$ with weight $\tau$, using the norm order $p$ (a number such as `1` or `2`, `inf`, or `fro`).
+Relaxation lets the solution violate some scenarios at a cost of $\rho$ per unit of violation. Regularization pulls the solution towards a reference point $\bar{x}$ with weight $\tau$, using the vector norm of order $p$ (any number $p \ge 1$, `inf`, or `fro`, which is the same as $p = 2$).
 
 ## Features
 
-- **Risk certificates.** Scen-Opt finds the support list by screening the dual variables and then pruning: it re-solves the problem and checks whether the optimal value changes. Hard constraints are always enforced and never counted in $k$. A degeneracy flag tells you when the lower risk bound is not certified.
+- **Risk certificates.** Scen-Opt finds the support list by screening the dual variables and then pruning: it re-solves the problem and checks whether the optimal value changes. Hard constraints are always enforced and never counted in $k$. A degeneracy flag tells you when the lower risk bound is not certified; the results table then shows that bound as N/A.
 - **Parameter sweeps.** You can enter comma-separated lists of $\rho$ and $\tau$. Scen-Opt solves one program for each $(\tau, \rho)$ pair. The reported overall confidence is $1 - \beta\  n_\tau n_\rho$ (a union bound over the $n_\tau n_\rho$ solves). Risk-and-cost graphs are drawn against $\rho$ or $\tau$. See [In-built Graphics](Plotting).
 - **Two input modes.**
-  - *Symbolic*: you enter the scenario-dependent matrices as expressions in `delta[0]`, `delta[1]`, …, and the scenario file holds the values of $\delta$.
+  - *Symbolic*: you enter the scenario-dependent matrices as expressions in `delta[0]`, `delta[1]`, … (for example `sin(delta[0])` or `delta[1]^2`), and the scenario file holds the values of $\delta$.
   - *Numeric*: each row of the scenario file holds the already-evaluated matrices of one scenario.
 - **One-shot program upload.** You can load a whole problem from a JSON or MAT file with **Upload Program**. After solving, you can download the same JSON again to reproduce the run later.
 - **File formats for scenario data:** CSV, TXT, JSON, NPY/NPZ, MAT, Excel and Parquet.

@@ -57,7 +57,8 @@ There is **one slack per scenario**. It is shared by all $m_s$ rows of $A(\delta
 
 - **Regularization** pulls the solution towards a reference point $\bar{x}$ (`x_ref`) in the $p$-norm.
 - **Relaxation** lets the program violate a scenario constraint by $\zeta_i$, at a cost of $\rho \zeta_i$.
-- In the Python API, the formulation follows from the arguments `tau`, `rho` and `include_slack`. With the default `include_slack=None`, slacks are created exactly when `rho != 0`.
+- In the web interface, the selected option decides which of $\tau$ and $\rho$ are used; the fields of the other options are ignored.
+- In the Python API, the formulation follows from the arguments `tau`, `rho` and `include_slack`. With the default `include_slack=None`, slacks are created exactly when `rho != 0`. The regularization term is added only when `tau > 0`.
 - In the relaxation formulations $\rho$ must be positive. With $\rho = 0$ the slacks cost nothing, so the scenario constraints have no effect. For the interval example, the solver then reports the problem as unbounded.
 
 The theory assumes that the program has a solution and that the solution is unique. The usual ways to secure this are:
@@ -113,10 +114,10 @@ The table shows this for the interval example. The settings are: Relaxation form
 
 | $\rho$ | Half-width $c^\top x^\ast$ | Violated scenarios | $k$ | $[\underline{\varepsilon}, \overline{\varepsilon}]$ |
 |---|---|---|---|---|
-| 0.02 | 0.2737 | 50 | 50 | [0.2367, 0.7638] |
-| 0.05 | 0.4204 | 20 | 20 | [0.0433, 0.4719] |
+| 0.02 | 0.2736 | 50 | 50 | [0.2367, 0.7638] |
+| 0.05 | 0.4205 | 20 | 20 | [0.0433, 0.4719] |
 | 0.1 | 0.4644 | 10 | 10 | [0, 0.3432] |
-| 0.25 | 0.4910 | 4 | 4 | [0, 0.2476] |
+| 0.25 | 0.4911 | 4 | 4 | [0, 0.2476] |
 | 1.0 | 0.4983 | 0 | 2 | [0, 0.2085] |
 
 A narrower interval (lower cost) comes with a higher certified risk. The [ρ and τ graphs](Plotting) in the web interface plot exactly this trade-off.
@@ -193,7 +194,7 @@ The zeros are found by bisection:
 
 On test cases, these values match the roots of the polynomial in Section 5.2 found by direct root-finding, to about $10^{-10}$.
 
-`Risk.py` switches JAX to 64-bit floats (`jax_enable_x64`). In float32, rounding noise could understate $\overline{\varepsilon}$ by up to about 0.01 at $\beta = 10^{-6}$. Older outputs of the interval example, such as some screenshots and the benchmark's own README, show $\overline{\varepsilon} = 0.2073$. The current value is $0.2085$.
+`quantify_risk` computes in JAX 64-bit floats (it switches `jax_enable_x64` on only while it runs). In float32, rounding noise could understate $\overline{\varepsilon}$ by up to about 0.01 at $\beta = 10^{-6}$.
 
 **The reported upper bound is also valid without non-degeneracy.** Scen-Opt reports $\overline{\varepsilon}(k)$ from Section 5.2, not $\varepsilon(k)$ from Section 5.1. On a grid of cases ($N$ from 5 to 300, $k$ from 0 to $N$, $\beta$ from $10^{-9}$ to $10^{-1}$), $\overline{\varepsilon}(k)$ was never smaller than $\varepsilon(k)$. For example, with $N = 100$, $k = 2$ and $\beta = 10^{-6}$, $\varepsilon(k) = 0.2021$ and $\overline{\varepsilon}(k) = 0.2085$. So $\overline{\varepsilon}$ is a valid, slightly conservative upper bound in the degenerate case too.
 
@@ -242,7 +243,7 @@ Equivalently, the scenarios that are active or violated at the optimum already f
 ### How degeneracy is reported
 
 - **Python API:** the last return value of `solve_lp`, `solve_qp` and `solve_sdp` is `degeneracy`. `quantify_risk` does not know about it and always returns both bounds. If `degeneracy` is `True`, discard `eps_lower`.
-- **Web interface:** the results table shows **Degeneracy Detected? Yes**. The "Risk Bounds" cell still prints the numerical lower bound next to the upper one. When the flag is "Yes", treat that lower bound as **not certified** and use only the upper bound.
+- **Web interface:** the results table shows **Degeneracy Detected? Yes**, and the "Risk Bounds" cell shows the lower bound as N/A, e.g. `[N/A, 0.1414]`. The ρ and τ graphs leave the lower bound of that run out. The downloaded results still contain the numerical lower bound in `risk`; do not use it when `degeneracy` is true.
 - **Benchmarks:** `run.py` prints the bounds as `[unreliable, <upper>]`. The benchmark table in the README marks the lower bound as N/A (Growth Bound and Radiation Therapy).
 
 In every case the upper bound $\overline{\varepsilon}$ remains valid (Section 5.3).
@@ -251,7 +252,7 @@ In every case the upper bound $\overline{\varepsilon}$ remains valid (Section 5.
 
 The check uses only the scenarios you supplied. It cannot prove that non-degeneracy holds with probability one. If the flag is not raised, it is still the user's responsibility to judge whether the lower bound applies.
 
-Solver accuracy also matters. On the interval example, the first-order solver SCS gives $k = 99$ with the flag raised, while CLARABEL gives $k = 2$, non-degenerate. Use a high-accuracy solver (for example CLARABEL or MOSEK) whenever you rely on $k$.
+Solver accuracy also matters. On a 200-point version of the interval example (the example on [LP.py](LP_weeds#example)), the first-order solver SCS gives $k = 31$ with the flag raised, while CLARABEL gives $k = 2$, non-degenerate. Use a high-accuracy solver (MOSEK, which is recommended, or CLARABEL) whenever you rely on $k$.
 
 ## 7. Sweeping several ρ or τ values: the union bound
 
@@ -269,7 +270,7 @@ This is what allows you to look at all the results and then pick a $(\rho, \tau)
 The interface reports this overall value:
 
 - The confidence label changes to $1 - \beta \cdot n_\rho$, $1 - \beta \cdot n_\tau$ or $1 - \beta \cdot n_\tau \cdot n_\rho$, depending on the formulation.
-- The "Confidence" row of the results table shows the same value, clamped at 0.
+- The "Confidence" row of the results table shows the same value with all its digits (e.g. 0.999992), clamped at 0.
 
 For example, 4 values of $\rho$ and 2 of $\tau$ with $\beta = 10^{-6}$ give $1 - 8 \times 10^{-6} = 0.999992$.
 

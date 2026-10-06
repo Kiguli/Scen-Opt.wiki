@@ -28,14 +28,16 @@ epsL, epsU = quantify_risk(k, N, beta)
 | `N` | `int`, $N \ge 1$ | Number of scenarios. |
 | `beta` | `float`, $0 < \beta < 1$ | Confidence parameter. The bounds hold with probability at least $1 - \beta$. Typical values are `1e-6` to `1e-3`. |
 
-None of these inputs is validated (see [Edge cases](#edge-cases)).
+The inputs are validated before any computation: `ValueError` is raised unless `N` is an integer $\ge 1$, `k` is an integer between 0 and `N`, and $0 < \beta < 1$ (see [Edge cases](#edge-cases)).
 
 ## Returns
 
 | Name | Type | Meaning |
 |---|---|---|
 | `epsL` | `float` | Lower bound $\underline{\varepsilon}(k)$. It is `0.0` whenever the theoretical lower bound is $\le 0$, and always when `k == 0`. |
-| `epsU` | `float`, or the **`int` `1`** | Upper bound $\overline{\varepsilon}(k)$. It is the integer `1` when `k == N`, and also when the upper root lies within $10^{-10}$ of 1 (for example `k=99, N=100, beta=1e-6`). |
+| `epsU` | `float` | Upper bound $\overline{\varepsilon}(k)$. It is `1.0` when `k == N`, and also when the upper root lies within $10^{-10}$ of 1 (for example `k=99, N=100, beta=1e-6`). |
+
+Both values are plain Python floats.
 
 ---
 
@@ -115,7 +117,7 @@ epsU = t2                         # right end, so rounded up
 
 ### Floating-point precision
 
-Importing `src.Risk` runs `jax.config.update("jax_enable_x64", True)`. Without it, JAX computes in float32. According to the source comment, $L$ and $R$ differ by only about $10^{-8}$ near the upper root, which float32 cannot resolve. The upper bound could then come out up to about 0.01 too low at $\beta = 10^{-6}$, whereas float64 matches a SciPy reference to about $10^{-10}$. Note that this setting is **process-wide**: any other JAX code in the same Python process will also default to float64 after `src.Risk` is imported.
+`quantify_risk` runs the bisection inside `jax.experimental.enable_x64()`, so JAX computes in float64. Without it, JAX computes in float32. According to the source comment, $L$ and $R$ differ by only about $10^{-8}$ near the upper root, which float32 cannot resolve. The upper bound could then come out up to about 0.01 too low at $\beta = 10^{-6}$, whereas float64 matches a SciPy reference to about $10^{-10}$. The setting is **local** to the call: importing `src.Risk` does not change JAX's global configuration, and other JAX code in the same process keeps the float32 default.
 
 ### Verification against the polynomial
 
@@ -146,18 +148,19 @@ In every row the code agrees with the exact roots to within $10^{-10}$.
 - **`epsU` can still be used as an upper bound.** In every case in the table above, the two-sided `epsU` was larger, and therefore more conservative, than the one-sided bound $\varepsilon(k)$ that holds without non-degeneracy.
 - **`k` itself may be larger than the true complexity.** Pruning finds an irreducible support list, but not necessarily a smallest one. A larger $k$ only makes `epsU` more conservative.
 
-The web interface's results table has a row "Degeneracy Detected?" (Yes/No). The "Risk Bounds" row still shows both bounds, so when that row says Yes, ignore the lower bound.
+The web interface's results table has a row "Degeneracy Detected?" (Yes/No). When it says Yes, the "Risk Bounds" row shows the lower bound as N/A (e.g. `[N/A, 0.1414]`) and the ρ/τ graphs leave it out. The downloaded `risk` field still holds both numbers.
 
 ## Edge cases
 
 | Input | Behaviour |
 |---|---|
 | `k == 0` | The lower interval is `[0, 0]`, so the loop is skipped and `epsL = 0.0`. The upper search uses $I_\varepsilon(0, N+1) = 1$. |
-| `k == N` | `epsU = 1` (an `int`) with no search. The lower search uses $I_\varepsilon(N+1, 0) = 0$. |
-| Upper root within $10^{-10}$ of 1 | `epsU` stays at its starting value, the `int` `1`. |
-| `k > N` | No error, but the result is meaningless: `quantify_risk(5, 3, 1e-6)` returns `(0.0, 1)`. |
-| `N == 0` | `ZeroDivisionError`. |
-| `beta` outside $(0, 1)$ | No error. `beta=0` gives `(0.0, 1)`. Values above 1 return numbers with no meaning. |
+| `k == N` | `epsU = 1.0` with no search. The lower search uses $I_\varepsilon(N+1, 0) = 0$. |
+| Upper root within $10^{-10}$ of 1 | `epsU` stays at its starting value, `1.0`. |
+| Integral floats, e.g. `k=2.0` | Accepted and converted to `int`. |
+| `k < 0`, `k > N` or non-integral `k` | `ValueError`, e.g. `k must be an integer between 0 and N = 3 (got 5).` |
+| `N < 1` or non-integral `N` | `ValueError`, e.g. `N must be a positive integer (got 0).` |
+| `beta` outside $(0, 1)$ | `ValueError`, e.g. `beta must lie strictly between 0 and 1 (got 0).` |
 
 ## Timing
 
@@ -171,11 +174,7 @@ The run time **does not depend on $N$**: `quantify_risk(5000, 1_000_000, 1e-6)` 
 
 ## How the web interface uses `beta`
 
-For each $(\tau, \rho)$ pair in a sweep, `app.py` calls `quantify_risk(complexity, N, beta)` with the $\beta$ the user entered. It reports an overall confidence of $1 - q\beta$, where $q$ is the number of $(\tau,\rho)$ pairs. This is a union bound over the $q$ attempts. The MOSEK subprocess path handles $\beta$ differently (see [`mosek_solve.py`](Misc_weeds#mosek_solvepy)).
-
-## `quantify_conf`
-
-`quantify_conf()` takes no arguments and returns `0.0`. Its docstring says "To create...". It is an unimplemented placeholder, and nothing calls it.
+For each $(\tau, \rho)$ pair in a sweep, the web interface's solve code ([`solve_form`](Misc_weeds#solve_formpy)) calls `quantify_risk(complexity, N, beta)` with the $\beta$ the user entered. It reports an overall confidence of $1 - q\beta$, where $q$ is the number of $(\tau,\rho)$ pairs. This is a union bound over the $q$ attempts. The MOSEK licence-upload path runs the same code, so it reports the same values. A missing $\beta$, or one outside $(0, 1)$, is rejected before any solve (in the browser, and by the server with HTTP 400).
 
 ---
 
@@ -197,17 +196,17 @@ for k, N, beta in [(2, 200, 1e-6), (0, 200, 1e-6), (10, 200, 1e-6), (200, 200, 1
 Output:
 
 ```text
-k=  2 N= 200 beta=1e-06:  epsL=0.000000  epsU=0.11005086670164022    (198 ms)
-k=  0 N= 200 beta=1e-06:  epsL=0.000000  epsU=0.0829441822716035     (18 ms)
+k=  2 N= 200 beta=1e-06:  epsL=0.000000  epsU=0.11005086670164022    (223 ms)
+k=  0 N= 200 beta=1e-06:  epsL=0.000000  epsU=0.0829441822716035     (21 ms)
 k= 10 N= 200 beta=1e-06:  epsL=0.000000  epsU=0.18516078560496682    (33 ms)
-k=200 N= 200 beta=1e-06:  epsL=0.901218  epsU=1                      (18 ms)
+k=200 N= 200 beta=1e-06:  epsL=0.901218  epsU=1.0                    (18 ms)
 k= 25 N=1000 beta=1e-03:  epsL=0.009714  epsU=0.05192692162963794    (33 ms)
 ```
 
 What the output shows:
 
 - The first call includes the JAX warm-up, which is why it takes longer.
-- For `k == N`, `epsU` is the integer `1`, while `epsL` is still informative.
+- For `k == N`, `epsU` is `1.0`, while `epsL` is still informative.
 - The first and third rows match the robust and relaxed runs of the [LP example](LP_weeds#example), which have $k = 2$ and $k = 10$ with $N = 200$.
 
 ## See also

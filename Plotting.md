@@ -18,7 +18,7 @@ After a solve, the **Result** card shows up to four tabs. Which ones appear depe
 | **τ Graph** | Regularization, Regularization + Relaxation | Risk bounds and cost against $\tau$, for one chosen $\rho$ |
 | **Program JSON** | all formulations | The problem definition in the Upload Program format, plus **Download Program (.JSON)** |
 
-So a Robust problem shows two tabs, and Regularization + Relaxation shows all four. If the request fails as a whole (for example, invalid input), a red error box appears instead of the tabs.
+So a Robust problem shows two tabs, and Regularization + Relaxation shows all four. If the request fails as a whole (for example, an input the server cannot read), a red error box with the server's message appears instead of the tabs.
 
 ### 1.1 Results Table
 
@@ -31,12 +31,12 @@ You can enter several comma-separated values for $\rho$ and/or $\tau$. Scen-Opt 
 | Optimal ζ | The optimal slacks $\zeta_i$, one per scenario. Shown only when some $\rho > 0$. |
 | Relaxation Parameters ρ | $\rho$ used for this column |
 | Regularization Parameters τ | $\tau$ used for this column |
-| Confidence | The **overall** confidence after the union bound over all columns. The label reads $1-\beta$, $1-\beta \cdot n_\rho$, $1-\beta \cdot n_\tau$ or $1-\beta \cdot n_\tau \cdot n_\rho$, depending on the formulation, and the value is clamped at 0. See Section 7 of [Scenario Theory](Scenario_Theory). |
-| Risk Bounds ε | $[\underline{\varepsilon}, \overline{\varepsilon}]$, each computed at the entered $\beta$ |
-| Degeneracy Detected? | **Yes** or **No**. If **Yes**, the lower bound in the row above is **not certified**; use only the upper bound. |
+| Confidence | The **overall** confidence after the union bound over all columns. The label reads $1-\beta$, $1-\beta \cdot n_\rho$, $1-\beta \cdot n_\tau$ or $1-\beta \cdot n_\tau \cdot n_\rho$, depending on the formulation, and the value is clamped at 0. Values close to 1 are shown with all their digits, e.g. 0.999999 or 0.999984. See Section 7 of [Scenario Theory](Scenario_Theory). |
+| Risk Bounds ε | $[\underline{\varepsilon}, \overline{\varepsilon}]$, each computed at the entered $\beta$. When degeneracy is detected, the lower bound is not certified and is shown as N/A, e.g. `[N/A, 0.1414]`. |
+| Degeneracy Detected? | **Yes** or **No**. If **Yes**, the lower bound in the row above is **not certified** and is shown as N/A; use only the upper bound. |
 | Complexity (support list size) | $k$ |
 | Number of data samples | $N$ |
-| Total Constraints | Number of scenario constraints (one per scenario, so equal to $N$; hard constraints are not counted) |
+| Total Constraints | The $N$ scenario constraints plus the hard constraints: the rows of $G$ for LP/QP, or 1 for the hard LMI of an SDP. For example, 101 for the LPV benchmark ($N = 100$ plus the hard LMI). |
 | Optimization Time (s) | Wall-clock time of the solver call. This **includes** the support-list computation, which re-solves reduced problems. |
 | Risk Computation Time (s) | Time spent in `quantify_risk`. The first column is often slower, because JAX compiles the function on its first call. |
 | *Error* | `None`, or the error message for that column. The other columns are still computed. MOSEK licence problems are reported as "MOSEK license cannot be located or is incorrect." |
@@ -46,8 +46,9 @@ Numbers are rounded **for display only**:
 - Values with $|v| < 5\times10^{-5}$ or $|v| \ge 10^7$ are shown in scientific notation.
 - Values below 10 are shown with 4 decimals.
 - Values from 10 up to $10^7$ are shown with 2 decimals.
+- The exception is the Confidence row: values between 0.9999 and 1 are shown with all their digits, so $1 - 10^{-6}$ appears as 0.999999 rather than 1.0000.
 
-The downloads keep full precision.
+Risk Bounds, Total Constraints and Optimization Time (like Optimal Cost) have a **?** icon that explains the row on hover. The downloads keep full precision.
 
 ![Results table](https://raw.githubusercontent.com/wiki/Kiguli/Scen-Opt/images/results_table.png)
 
@@ -76,7 +77,7 @@ Some practical points:
 
 - **Order.** Points are joined in the order you entered the values, so enter $\rho$ and $\tau$ in increasing order.
 - **Failed runs.** A run that failed (see the Error row) has no point on the graph.
-- **Degeneracy.** The graphs also plot the lower bound of runs flagged as degenerate. Check the *Degeneracy Detected?* row before reading the green curve.
+- **Degeneracy.** For runs flagged as degenerate, the lower bound is not certified, so the green curve has no point there (a gap). The upper bound and the cost are still plotted.
 - **Internet access.** The graphs use Chart.js and the formulas use MathJax, both loaded from a CDN. When you run Scen-Opt locally, the browser still needs internet access for them.
 - **Saving a graph.** There is no export button. Use your browser's *Save image as* on the chart, or re-plot from the downloaded JSON (Section 3).
 
@@ -85,7 +86,7 @@ Some practical points:
 | Button | Tab | File | Contents |
 |---|---|---|---|
 | **Download .JSON** | Results Table | `results.json` | All result fields, generated in the browser |
-| **Download .MAT** | Results Table | `results.mat` | The same fields, converted by the server (`POST /download-mat`, `scipy.io.savemat`) |
+| **Download .MAT** | Results Table | `results.mat` | The same fields, converted by the server (`POST /download-mat`, `scipy.io.savemat`). Results missing from failed runs are stored as `NaN`. |
 | **Download Program (.JSON)** | Program JSON | `program.json` | The problem definition, which you can re-load with **Upload Program** |
 
 `results.json` and `results.mat` have one entry per solved instance, in table-column order. The fields are:
@@ -94,10 +95,10 @@ Some practical points:
 |---|---|
 | `optimal_x`, `optimal_s` | $x^\ast$ and $\zeta$ for each run |
 | `optimal_cost` | Optimal Cost for each run (penalty terms excluded) |
-| `risk` | $[\underline{\varepsilon}, \overline{\varepsilon}]$ for each run |
+| `risk` | $[\underline{\varepsilon}, \overline{\varepsilon}]$ for each run. The numerical lower bound is kept here even for degenerate runs; check `degeneracy` before using it. |
 | `degeneracy` | Degeneracy flag for each run |
 | `active_con` | Complexity $k$ for each run |
-| `num_deltas`, `tot_con` | $N$ and the number of scenario constraints for each run |
+| `num_deltas`, `tot_con` | $N$ and Total Constraints ($N$ plus the hard constraints) for each run |
 | `rho_`, `tau_` | Parameters of each run |
 | `conf` | Overall confidence $1 - \beta \cdot n_\tau n_\rho$ (one number) |
 | `n_attempts` | Number of runs $n_\tau n_\rho$ |
@@ -122,7 +123,7 @@ It does **not** contain the scenario file or the solver choice. Keep the scenari
 
 ## 3. Re-plotting downloaded results
 
-The JSON download contains everything the graphs show. This script redraws a ρ-slice with matplotlib. It skips failed runs and sorts the points by $\rho$:
+The JSON download contains everything the graphs show. This script redraws a ρ-slice with matplotlib. It skips failed runs, leaves out the lower bound of degenerate runs (as the web graphs do) and sorts the points by $\rho$:
 
 ```python
 import json
@@ -135,7 +136,8 @@ runs = [i for i, t in enumerate(res["tau_"])
         if t == tau_fixed and len(res["risk"][i]) == 2]     # skip failed runs
 runs.sort(key=lambda i: res["rho_"][i])
 rho = [res["rho_"][i] for i in runs]
-lo = [res["risk"][i][0] for i in runs]
+lo = [float("nan") if res["degeneracy"][i] else res["risk"][i][0]
+      for i in runs]                                        # not certified if degenerate
 up = [res["risk"][i][1] for i in runs]
 cost = [res["optimal_cost"][i] for i in runs]
 
@@ -156,13 +158,13 @@ For a τ-slice, swap the roles of `rho_` and `tau_`. To produce the same numbers
 
 ## 4. Benchmark figures (`plot.py`)
 
-Each benchmark folder has a `plot.py` that draws the figure used in the paper. You need `matplotlib`, which is **not** in `requirements.txt`; the other imports (NumPy, SciPy, pandas) are already installed:
+Each benchmark folder has a `plot.py` that draws the figure used in the paper. You need `matplotlib`, which is **not** in `requirements.txt` (each script says so in a comment at the top); the other imports (NumPy, SciPy, pandas) are already installed:
 
 ```bash
 pip install matplotlib
 cd benchmarks/LP_half_width_2d
-python run.py     # optional: re-solve; overwrites results/metrics.json
-python plot.py    # writes results/half_width.png (300 dpi) and results/half_width.pdf
+python run.py --solver CLARABEL   # optional: re-solve; overwrites results/metrics.json
+python plot.py                    # writes results/half_width.png (300 dpi) and results/half_width.pdf
 ```
 
 What `plot.py` does:
@@ -171,7 +173,7 @@ What `plot.py` does:
 - `metrics.json` ships with the repository, so `plot.py` works without first running `run.py`.
 - It **overwrites** the figure files in `results/`.
 
-`run.py` uses MOSEK by default; see [First Example: Python Calls](API_Example#reproducing-a-benchmark) to switch the solver.
+`run.py` uses MOSEK by default, which produced the published results; pass `--solver` to use another solver (see [First Example: Python Calls](API_Example#reproducing-a-benchmark)).
 
 Most figures have three panels, and panel **(b)** is the same in every benchmark. It draws $\underline{\varepsilon}(k)$ and $\overline{\varepsilon}(k)$ from `quantify_risk` over a range of $k$ starting at 0, shades the region between them, and marks the benchmark's own $k$. Some scripts smooth these curves with a spline. The other panels are specific to each problem:
 
@@ -196,12 +198,10 @@ Each figure is saved as both `.png` and `.pdf`. A few folders contain extra scri
 - `SDP_LPV_stability_3d/plot_data_only.py` writes `lpv_trajectories_only.png/.pdf`.
 - `QP_cbf_robot_navigation_118d/animate.py` writes `results/trajectory_animation.gif` with matplotlib's `PillowWriter`.
 
-`SDP_LPV_stability_3d_numeric` contains only the numeric-mode data files, with no scripts.
-
 ![Smallest enclosing interval benchmark figure](https://raw.githubusercontent.com/Kiguli/Scen-Opt/master/benchmarks/LP_half_width_2d/results/half_width.png)
 
 *Output of `benchmarks/LP_half_width_2d/plot.py`:*
 
-- *(a) The 100 data points, the optimal interval and its two support scenarios ($k = 2$).*
+- (a) The 100 data points, the optimal interval and its two support scenarios ($k = 2$).
 - (b) $\underline{\varepsilon}(k)$ and $\overline{\varepsilon}(k)$ for $N = 100$ and $\beta = 10^{-6}$, with the benchmark's $k$ marked.
-- *(c) A histogram of the data with the interval bounds.*
+- (c) A histogram of the data with the interval bounds.

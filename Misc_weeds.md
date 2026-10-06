@@ -1,20 +1,21 @@
-# `Miscellaneous.py`, `parsing.py` and `mosek_solve.py`
+# `Miscellaneous.py`, `parsing.py`, `solve_form.py` and `mosek_solve.py`
 
-**Sources:** [`src/Miscellaneous.py`](https://github.com/Kiguli/Scen-Opt/blob/master/src/Miscellaneous.py) · [`src/parsing.py`](https://github.com/Kiguli/Scen-Opt/blob/master/src/parsing.py) · [`src/mosek_solve.py`](https://github.com/Kiguli/Scen-Opt/blob/master/src/mosek_solve.py)
+**Sources:** [`src/Miscellaneous.py`](https://github.com/Kiguli/Scen-Opt/blob/master/src/Miscellaneous.py) · [`src/parsing.py`](https://github.com/Kiguli/Scen-Opt/blob/master/src/parsing.py) · [`src/solve_form.py`](https://github.com/Kiguli/Scen-Opt/blob/master/src/solve_form.py) · [`src/mosek_solve.py`](https://github.com/Kiguli/Scen-Opt/blob/master/src/mosek_solve.py)
 
 These modules contain the helpers that the three solvers ([LP](LP_weeds), [QP](QP_weeds), [SDP](SDP_weeds)) and the web interface depend on:
 
 - the **support-list and complexity** computation (`get_support` and its helpers), which produces the $k$ passed to [`quantify_risk`](Risk_weeds);
 - **solver discovery** for the web interface's dropdown;
 - **file loading**;
+- the **input checks** shared by the solvers (scenarios, $Q$, the regularization term);
 - the **safe expression parser** that turns strings such as `"delta[0]*delta[2]"` into functions of $\delta$;
-- the **MOSEK subprocess** entry point.
+- the **web solve** (`solve_form`), used by the Flask app and by the **MOSEK subprocess** entry point.
 
 **Contents**
 
-- `Miscellaneous.py`: [`SOLVER_CAPABILITIES`](#solver_capabilities) · [`get_solvers`](#get_solvers) · [`get_norm_types`](#get_norm_types) · [`load_file`](#load_file) · [`get_support`](#get_support) · [`test_support`](#test_support) · [`_is_slack`](#_is_slack) · [`_prune`](#_prune)
+- `Miscellaneous.py`: [`SOLVER_CAPABILITIES`](#solver_capabilities) · [`get_solvers`](#get_solvers) · [`get_norm_types`](#get_norm_types) · [`load_file`](#load_file) · [`check_scenarios`](#check_scenarios) · [`check_psd`](#check_psd) · [`regularization_term`](#regularization_term) · [`get_support`](#get_support) · [`test_support`](#test_support) · [`_is_slack`](#_is_slack) · [`_prune`](#_prune)
 - `parsing.py`: [Expression syntax](#expression-syntax) · [`safe_eval`](#safe_eval) · [`generate_matrix_function`](#generate_matrix_function) · [`generate_matrix`](#generate_matrix) · [`generate_tensor_function`](#generate_tensor_function) · [`generate_tensor`](#generate_tensor) · [`generate_numeric_A_b`](#generate_numeric_a_b) · [`generate_numeric_F`](#generate_numeric_f)
-- [`mosek_solve.py`](#mosek_solvepy) · [Example](#example)
+- [`solve_form.py`](#solve_formpy) · [`mosek_solve.py`](#mosek_solvepy) · [Example](#example)
 
 ---
 
@@ -22,30 +23,31 @@ These modules contain the helpers that the three solvers ([LP](LP_weeds), [QP](Q
 
 ## `SOLVER_CAPABILITIES`
 
-`SOLVER_CAPABILITIES` is a module-level `dict` that maps a CVXPY solver name to the Scen-Opt program types it is offered for. It is written by hand and is **not** checked against CVXPY. The third column below shows which cones CVXPY 1.7.2's interface to each solver accepts (taken from `SOLVER_MAP_CONIC` and `SOLVER_MAP_QP`).
+`SOLVER_CAPABILITIES` is a module-level `dict` that maps a CVXPY solver name to the Scen-Opt program types it is offered for. It is written by hand and was checked against CVXPY 1.7.2's solver metadata (`SOLVER_MAP_CONIC` and `SOLVER_MAP_QP`). The third column shows which cones CVXPY's interface to each solver accepts.
 
-| Solver | `SOLVER_CAPABILITIES` | CVXPY 1.7.2 interface accepts | Practical consequence in Scen-Opt |
+| Solver | `SOLVER_CAPABILITIES` | CVXPY 1.7.2 interface accepts | Notes |
 |---|---|---|---|
-| `CLARABEL` | LP, QP, SDP | linear, SOC, exp, power, PSD, quadratic objective | All three program types (tested). `app.py` falls back to it when the form sends no solver. |
-| `SCS` | LP, QP, SDP | linear, SOC, exp, power, PSD | All three program types (tested). |
-| `MOSEK` | LP, QP, SDP | linear, SOC, PSD, exp, power | All three program types (needs a licence). |
+| `CLARABEL` | LP, QP, SDP | linear, SOC, exp, power, PSD, quadratic objective | All three program types (tested). The web interface falls back to it when the form sends no solver. |
+| `SCS` | LP, QP, SDP | linear, SOC, exp, power, PSD | All three program types, but a first-order solver: its accuracy can inflate $k$ (see [LP.py](LP_weeds#solver-compatibility)). |
+| `MOSEK` | LP, QP, SDP | linear, SOC, PSD, exp, power | All three program types (needs a licence). The recommended solver. |
 | `CVXOPT` | LP, QP, SDP | linear, SOC, PSD | All three program types. |
-| `ECOS` | LP, QP, SDP | linear, SOC, exp | **No PSD support**, so SDPs fail. |
-| `GUROBI`, `CPLEX` | LP, QP, SDP | linear, SOC, quadratic objective | **No PSD support**, so SDPs fail. |
-| `SCIP` | LP, QP, SDP | linear, SOC | **No PSD support**, so SDPs fail. |
+| `ECOS` | LP, QP | linear, SOC, exp | No PSD support. QPs are solved through second-order cones in Python; the web interface's cone map (below) has no QP entry for ECOS, so the QP tab does not offer it. |
+| `GUROBI`, `CPLEX` | LP, QP | linear, SOC, quadratic objective | No PSD support. |
+| `SCIP` | LP, QP | linear, SOC | No PSD support. |
 | `SDPA` | SDP | linear, PSD | SDP only. |
-| `OSQP` | QP | QP solver (linear constraints only) | Needs `norm_type` 1 or `"inf"`. Its duals were too inaccurate in tests (see [QP.py](QP_weeds#solver-compatibility)). |
-| `SCIPY` | QP | linear only (LP) | Handles LPs only: it cannot solve QPs (tested), but it can solve the LPs when `norm_type` is 1 or `"inf"`. |
-| `HIGHS` | LP, QP | linear, plus a QP interface | Needs `norm_type` 1 or `"inf"`. |
-| `DAQP`, `PIQP`, `PROXQP` | LP, QP | QP solvers | Need `norm_type` 1 or `"inf"`. |
-| `GLOP`, `GLPK`, `GLPK_MI` | LP | linear only | Need `norm_type` 1 or `"inf"`. |
-| `CBC` | LP, QP | linear only | **No QP.** LPs need `norm_type` 1 or `"inf"`. |
-| `QPALM` | LP, QP | not a CVXPY 1.7.2 solver | Never listed by `get_solvers`. |
+| `OSQP` | QP | QP solver (linear constraints only) | Kept off the LP list: on relaxed scenario LPs its duals are too inaccurate for the support-list screen (see [LP.py](LP_weeds#solver-compatibility)). |
+| `SCIPY` | LP | linear only | LPs only. |
+| `HIGHS` | LP, QP | linear, plus a QP interface | |
+| `DAQP`, `PIQP`, `PROXQP` | LP, QP | QP solvers | |
+| `GLOP`, `GLPK`, `GLPK_MI` | LP | linear only | |
+| `CBC` | LP | linear only | |
 
 Two things affect every row:
 
-- **The norm term is always in the model.** Every model built by `solve_lp`, `solve_qp` and `solve_sdp` includes $\tau\lVert x-\bar x\rVert_p$ even when $\tau=0$. With the default `norm_type=2` this term adds a second-order cone, so an "LP" is only accepted by solvers that support SOC.
-- **Unlisted solvers are offered for everything.** An installed solver that is missing from the table (for example `ECOS_BB`, `COPT`, `XPRESS`) is labelled `['LP', 'QP', 'SDP']` by `get_solvers`.
+- **The regularization term decides the cones.** `solve_lp`, `solve_qp` and `solve_sdp` add $\tau\lVert x-\bar x\rVert_p$ only when $\tau > 0$ (see [`regularization_term`](#regularization_term)). Without it, or with $p = 1$ or `inf`, an LP needs only linear constraints and a QP only a QP interface. With $p = 2$ or `fro` the term adds a second-order cone, and any other $p$ a power cone, so the solvers without those cones (the LP and QP solvers above) cannot be used.
+- **Unlisted solvers get their types from CVXPY.** For an installed solver that is missing from the table, [`get_solvers`](#get_solvers) calls `_cvxpy_capabilities(name)`, which reads CVXPY's metadata: LP if CVXPY has any conic or QP interface for it, QP if it has a QP interface or second-order cones, and SDP if it accepts PSD cones. For example, `ECOS_BB` and `XPRESS` get `['LP', 'QP']`, `COPT` gets `['LP', 'QP', 'SDP']` and `PDLP` gets `['LP']`. A solver for which this gives no type (e.g. `KNITRO`) is left out of the list.
+
+The web interface narrows the dropdown further in the browser, using the cones that the active tab and regularization norm need (the `SOLVER_CONE_SUPPORT` map in `static/js/main.js`). For example, OSQP is hidden on the QP tab when regularization uses $p = 2$. The SDP tab always asks for QP support as well, so SDP-only solvers such as SDPA are not offered there. Solvers missing from that map, such as SCIPY, are never hidden by this check.
 
 ## `get_solvers`
 
@@ -53,7 +55,7 @@ Two things affect every row:
 get_solvers() -> dict[str, list[str]]
 ```
 
-This returns `{name: SOLVER_CAPABILITIES.get(name, ['LP', 'QP', 'SDP']) for name in cvxpy.installed_solvers()}`. Every solver installed in the current environment appears in the result. `app.py` passes the dict to the page template, which filters the solver dropdown by the active tab (LP, QP or SDP). In a test environment the result was `{'CLARABEL': ['LP', 'QP', 'SDP'], 'MOSEK': [...], 'OSQP': ['QP'], 'SCIPY': ['QP'], 'SCS': [...]}`.
+For each name in `cvxpy.installed_solvers()`, this returns `SOLVER_CAPABILITIES[name]` if the solver is in the table, and otherwise the types derived from CVXPY's metadata (see above). Solvers with no type are dropped. `app.py` passes the dict to the page template, which filters the solver dropdown by the active tab (LP, QP or SDP). With only `requirements.txt` installed, the result is `{'CLARABEL': ['LP', 'QP', 'SDP'], 'MOSEK': ['LP', 'QP', 'SDP'], 'OSQP': ['QP'], 'SCIPY': ['LP'], 'SCS': ['LP', 'QP', 'SDP']}`.
 
 ## `get_norm_types`
 
@@ -61,14 +63,7 @@ This returns `{name: SOLVER_CAPABILITIES.get(name, ['LP', 'QP', 'SDP']) for name
 get_norm_types() -> list
 ```
 
-This returns `[1, 2, "inf", "fro", "nuc"]`. Neither the solvers nor the web interface call it; only the tests do. Not every entry works with every solver:
-
-| `norm_type` | `solve_lp` / `solve_qp` (`x` has shape `(n, 1)`) | `solve_sdp` (`x` has shape `(n,)`) |
-|---|---|---|
-| `1`, `2`, `"inf"` / `np.inf` | ✓ | ✓ |
-| `"fro"` | ✓ (equals the 2-norm) | ✓ (equals the 2-norm) |
-| `"nuc"` | ✓ (equals the 2-norm for one column) | ✗ `RuntimeError` |
-| any other `p >= 1`, e.g. `3` | ✗ `RuntimeError: Unsupported matrix norm.` | ✓ |
+This returns `[1, 2, "inf", "fro"]`, the common norm types. Neither the solvers nor the web interface call it; only the tests do. The list is not exhaustive: the regularization term is the vector $p$-norm of $x - \bar{x}$ in all three solvers, so any number $p \ge 1$ works (for example `1.5` or `3`), and `"fro"` is the same as $p = 2$.
 
 ## `load_file`
 
@@ -81,11 +76,35 @@ This reads a numeric data file, for example a scenario matrix, into a NumPy arra
 | Extension | Reader | Notes |
 |---|---|---|
 | `.csv` | `pd.read_csv(file_path, header=None).values` | The first row is data, not a header. |
-| `.txt` | `np.loadtxt(file_path)` | Values must be separated by **whitespace**. A comma-separated `.txt` fails and returns `None`. |
+| `.txt` | `np.loadtxt(file_path)`, then `np.loadtxt(file_path, delimiter=',')` if that fails | Values may be separated by whitespace or by commas. |
 | `.xlsx` | `pd.read_excel(file_path, engine='openpyxl', header=None).values` | |
-| `.json` | `pd.read_json(file_path, orient='record').values` | `'record'` is not one of pandas' documented orients (`'records'` is). With pandas 2.3.2 the file is parsed as if no orient were given: both `[[1,2,3],[4,5,6]]` and `[{"a":1,"b":2}, ...]` load row by row. |
+| `.json` | `pd.read_json(file_path).values` | A list of rows (`[[1,2,3],[4,5,6]]`), a list of records (`[{"a":1,"b":2}, ...]`) or pandas' default column format (`{"0": {"0": 1, "1": 4}, ...}`). Each loads one scenario per row. |
 
-**Errors.** Every exception is caught. The function prints `Error: <message>` and returns `None`. This covers unsupported extensions, missing files and parse errors. The docstring says the function raises `ValueError`, but that exception is caught inside the function and never reaches the caller. The web interface does not use `load_file`; it has its own `parse_uploaded_file` in `app.py`, which also reads `.tsv`, `.npy`, `.npz`, `.mat`, `.xls` and `.parquet`.
+**Errors.** Every exception is caught, including an unsupported extension, a missing file and parse errors. The function prints `Error: <message>` and returns `None`, as its docstring says. The web interface does not use `load_file`; it has its own `parse_uploaded_file` in `app.py`, which also reads `.tsv`, `.npy`, `.npz`, `.mat`, `.xls` and `.parquet`.
+
+## `check_scenarios`
+
+```python
+check_scenarios(deltas) -> int
+```
+
+Returns the number of scenarios `N = len(deltas)`. If `deltas` is `None` or empty, it raises ``ValueError("The input `deltas` must have at least one row.")``. All three solvers call it first.
+
+## `check_psd`
+
+```python
+check_psd(Q, tol=1e-9) -> numpy.ndarray
+```
+
+Checks that `Q` is symmetric and positive semidefinite, and returns $\tfrac12 (Q + Q^\top)$. Both checks use the absolute tolerance `tol * max(1, max|Q_jk|)`: symmetry with `np.allclose(Q, Q.T, rtol=0, atol=...)`, and semidefiniteness by requiring the smallest eigenvalue from `np.linalg.eigvalsh` to be at least minus that tolerance. Rank-deficient matrices such as $D^\top D$, whose zero eigenvalues come out as about $-10^{-16}$, therefore pass. A failure raises `AssertionError` (`"Q must be symmetric"` or `"Q must be positive semi-definite (eigenvalues: ...)"`). Used by `solve_qp` and `solve_sdp`; see [QP.py](QP_weeds#validation-of-q).
+
+## `regularization_term`
+
+```python
+regularization_term(tau, x, x_ref, norm_type) -> cvxpy expression or 0
+```
+
+Returns `tau * cp.norm(x - x_ref, p)`, or `0` when `tau == 0`. An `(n, 1)` difference is flattened to a vector, so the norm is the vector $p$-norm for every solver, and `"fro"` is mapped to `p = 2`. Leaving the term out when $\tau = 0$ keeps a robust or relaxed LP a pure LP: with the default $p = 2$ the norm would add a second-order cone, which LP-only solvers cannot handle. Removing the zero term also made the LP solves more accurate in practice.
 
 ## `get_support`
 
@@ -233,44 +252,48 @@ This is the greedy reduction. Going through the list in order, it drops a constr
 
 # `parsing.py`
 
-The web interface sends matrices as strings, for example `[["delta[0]+1", "0"], ["0", "delta[1]"]]`. The functions below turn these strings into constant NumPy arrays, or into callables of $\delta$ that the solvers can use directly as `A_d`, `b_d` and `F_d`. Expressions are **never** passed to `eval`. Each cell is parsed into a Python AST and walked by a restricted interpreter, `safe_eval`.
+The web interface sends matrices as strings, for example `[["delta[0]+1", 0], [0, "delta[1]"]]`. The functions below turn these strings into constant NumPy arrays, or into callables of $\delta$ that the solvers can use directly as `A_d`, `b_d` and `F_d`. Expressions are **never** passed to `eval`. Each cell is parsed into a Python AST and walked by a restricted interpreter, `safe_eval`.
 
 ## Expression syntax
 
 The outer structure is a Python literal read by `ast.literal_eval`:
 
-- a matrix is a list of rows, each row a list of **strings**;
+- a matrix is a list of rows, each row a list of cells; a cell is a number or a string;
 - a tensor (for SDPs) is a dict of such matrices keyed by `"0"`, `"1"`, ….
 
-JSON arrays and objects of strings are valid Python literals. JSON's `null`, `true` and `false` are not, and they raise `ValueError: malformed node or string`.
+JSON arrays and objects of numbers and strings are valid Python literals. JSON's `null`, `true` and `false` are not, and they raise `ValueError: malformed node or string`. (The program loader in the browser removes empty optional fields before they reach the parser.)
 
-Each cell is a scalar expression evaluated by `safe_eval`:
+A number cell is used as it is (converted to `float`). A string cell is a scalar expression evaluated by `safe_eval`:
 
 | Construct | Allowed | Notes |
 |---|---|---|
 | Numbers | `int`, `float` literals (`2`, `0.5`, `1e-3`) | `True`/`False`, complex numbers (`1j`) and strings are rejected. |
 | Arithmetic | `+ - * / // % **` | Python semantics; integer arithmetic stays integer (`7//2` gives `3`). |
+| Power with `^` | `delta[0]^2`, `2^3^2` | As in SymPy, `^` means power. It is replaced by `**` before parsing, so it has the precedence of `**` (`1 + 2^2` is 5, `-2^2` is -4, `2^3^2` is 512). |
 | Unary operators | `+x`, `-x` | |
-| Names | only `delta` | It evaluates to the δ that was passed in. Any other name (`abs`, `np`, `x`, `__import__`) is rejected. |
-| Indexing | `delta[i]` | `i` is itself an expression, passed through `int()`. So `delta[1+1]` works, negative indices work, and `delta[1.7]` truncates to `delta[1]`. Slices (`delta[0:2]`) are rejected. |
-| `math` attributes | `math.<name>` where `<name>` does not start with `_` | Any public attribute of Python's `math` module: functions (`sin`, `exp`, `sqrt`, `log`, …) and constants (`pi`, `e`, `inf`, …). |
-| Calls | positional arguments only, on something callable | In practice these are `math` functions (`math.sin(delta[0])`, `math.pow(2, 3)`). Keyword arguments are rejected, and so are calls on non-callables (`math.pi()`). |
+| Names | `delta`, and the functions and constants below | `delta` evaluates to the δ that was passed in. Any other name (`np`, `x`, `sec`, `Pi`, `__import__`) is rejected with `disallowed name: ...`. |
+| Functions | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `log`, `ln`, `log10`, `log2`, `sqrt`, `abs`, `Abs`, `floor`, `ceil`, `ceiling`, `min`, `Min`, `max`, `Max` | SymPy-style names for the `math` functions (`ln` is `log`, `Abs` is `abs`, `ceiling` is `ceil`) and the built-ins `abs`, `min`, `max`. `log(8, 2)` takes a base, as `math.log` does. |
+| Constants | `pi`, `e`, `E` | $\pi$ and Euler's number. |
+| Indexing | `delta[i]` | `i` is itself an expression, passed through `int()`. So `delta[1+1]` works, negative indices work, and `delta[1.7]` truncates to `delta[1]`. Slices (`delta[0:2]`) are rejected. If `delta` is a scalar (a scenario with one component), `delta[0]` is that scalar. An index out of range raises `ValueError("delta[1] does not exist: the scenario has 1 component(s)")`. |
+| `math` attributes | `math.<name>` where `<name>` does not start with `_` | Any public attribute of Python's `math` module: functions (`math.sin`, `math.fabs`, …) and constants (`math.pi`, `math.inf`, …). |
+| Calls | positional arguments only, on something callable | The functions above and `math` functions (`sin(delta[0])`, `math.pow(2, 3)`). Keyword arguments are rejected, and so are calls on non-callables (`math.pi()`). A call with the wrong arguments, e.g. `sin(1, 2)`, raises `ValueError("invalid expression ...")`. |
+| Result | must be a number | An expression that does not evaluate to a number, such as a bare `delta` or `sin`, raises `ValueError("expression ... does not evaluate to a number")`. |
 | Anything else | rejected with `ValueError` | lambdas, comparisons, boolean operators, conditional expressions, list literals, comprehensions, `np.*`, dunder attributes, … |
 
-**Safety.** No builtins are reachable, attributes are reachable only on `math`, and names starting with `_` are blocked. This closes the code-execution path that `eval` with an open namespace would expose: `__import__('os').system('ls')` is rejected with `disallowed attribute access: system`. The evaluator limits *what* can be written. It does not limit *how expensive* an expression is to evaluate.
+**Safety.** No builtins are reachable apart from `abs`, `min` and `max`, attributes are reachable only on `math`, and names starting with `_` are blocked. This closes the code-execution path that `eval` with an open namespace would expose: `__import__('os').system('ls')` is rejected with `disallowed attribute access: system`. The evaluator limits *what* can be written. It does not limit *how expensive* an expression is to evaluate.
 
 ## `safe_eval`
 
 ```python
-safe_eval(expr: str, delta=None) -> number
+safe_eval(expr: str | number, delta=None) -> number
 ```
 
 | Parameter | Meaning |
 |---|---|
-| `expr` | One cell expression. It must be a `str`; a number raises `TypeError` from `compile()`. |
-| `delta` | The vector that `delta[i]` reads from, or `None` for constant expressions. If `delta` is `None` and the expression mentions it, `ValueError("delta is not available in this expression")` is raised. |
+| `expr` | One cell: an expression string, or a plain number (`int`, `float` or a NumPy number), which is returned as a `float`. |
+| `delta` | The vector that `delta[i]` reads from (a scalar counts as a vector with one component), or `None` for constant expressions. If `delta` is `None` and the expression mentions it, `ValueError("delta is not available in this expression")` is raised. |
 
-It returns a Python `int` or `float`, or a NumPy scalar when `delta` is a NumPy array. A bare `delta` returns the whole vector. Disallowed syntax raises `ValueError`. Runtime errors such as `IndexError` (index out of range) or `ZeroDivisionError` propagate unchanged.
+It returns a Python `int` or `float`, or a NumPy scalar when `delta` is a NumPy array. Disallowed syntax, an index out of range, wrong function arguments and math domain errors (`sqrt(-1)`) raise `ValueError`. Other runtime errors, such as `ZeroDivisionError` or `OverflowError` (`exp(1000)`), propagate unchanged.
 
 ## `generate_matrix_function`
 
@@ -278,7 +301,7 @@ It returns a Python `int` or `float`, or a NumPy scalar when `delta` is a NumPy 
 generate_matrix_function(expr_matrix_str: str) -> Callable[[delta], numpy.ndarray]
 ```
 
-The string is parsed once with `ast.literal_eval`. The returned function `matrix_function(delta)` evaluates every cell with `safe_eval(cell, delta)` and returns `np.array` of the rows. The dtype is `float64` if any cell evaluates to a float, otherwise `int64`. Cells must be strings. A cell holding a number, as in `[[1, "delta[0]"]]`, raises `TypeError` when the function is called. The web interface uses this function to build `A_d` and `b_d` in symbolic mode. **Write `b_d` as a column**, for example `[["delta[2]"], ["-delta[2]"]]` (see [LP pitfalls](LP_weeds#pitfalls)).
+The string is parsed once with `ast.literal_eval`. The returned function `matrix_function(delta)` evaluates every cell with `safe_eval(cell, delta)` and returns `np.array` of the rows. The dtype is `float64` if any cell evaluates to a float, otherwise `int64`. Cells may be numbers or strings, as in `[[1, "delta[0]"]]`. The web interface uses this function to build `A_d` and `b_d` in symbolic mode. Write `b_d` as a column, for example `[["delta[2]"], ["-delta[2]"]]`; the solvers reshape $b(\delta)$ to a column in any case.
 
 ## `generate_matrix`
 
@@ -286,7 +309,7 @@ The string is parsed once with `ast.literal_eval`. The returned function `matrix
 generate_matrix(expr_matrix_str: str) -> numpy.ndarray
 ```
 
-This is the constant version: every cell is evaluated with `safe_eval(cell)`, with no `delta`. Arithmetic and `math` are allowed (`'[["1/2", "-3"]]'` gives `[[0.5, -3.0]]`). An all-integer matrix comes back with `int64` dtype. The web interface uses it for `G`, `h`, `c` and `Q`.
+This is the constant version: every cell is evaluated with `safe_eval(cell)`, with no `delta`. Numbers, arithmetic, the functions and constants above, and `math` are allowed (`'[["1/2", "-3"]]'` gives `[[0.5, -3.0]]`, `'[[0], [1]]'` gives a `float64` column). A matrix of integer strings comes back with `int64` dtype. The web interface uses it for `G`, `h`, `c` and `Q`.
 
 ## `generate_tensor_function`
 
@@ -302,7 +325,7 @@ The input looks like `'{"0": [[...]], "1": [[...]], ...}'`. The returned functio
 generate_tensor(expr_matrix_str: str) -> dict[str, numpy.ndarray]
 ```
 
-This is the constant version, used for the hard LMI `E`. **Unlike `generate_matrix`, the cells go through `float(cell)`, not `safe_eval`.** Numbers and numeric strings (`2.5`, `"-3"`, `"1e-3"`) are accepted. Expressions such as `"1/2"` raise `ValueError: could not convert string to float`. The output dtype is `float64`.
+This is the constant version, used for the hard LMI `E`. Like `generate_matrix`, it evaluates every cell with `safe_eval(cell)`, so numbers, numeric strings and constant expressions such as `"1/2"` or `"pi"` are accepted, and `delta` is not. The keys are kept as they are.
 
 ## `generate_numeric_A_b`
 
@@ -317,7 +340,7 @@ A_d(delta) = delta[:rows_A*n_x].reshape(rows_A, n_x)
 b_d(delta) = delta[rows_A*n_x:].reshape(rows_A, 1)
 ```
 
-`delta` must be a NumPy array. `app.py` checks the column count before solving. If you call these functions directly, extra columns make `b_d`'s reshape fail.
+`delta` must be a NumPy array. The web solve ([`solve_form`](#solve_formpy)) checks the column count before solving. If you call these functions directly, extra columns make `b_d`'s reshape fail.
 
 ## `generate_numeric_F`
 
@@ -325,9 +348,26 @@ b_d(delta) = delta[rows_A*n_x:].reshape(rows_A, 1)
 generate_numeric_F(lmi_size: int, n_x: int) -> Callable[[delta], dict[str, numpy.ndarray]]
 ```
 
-This is numeric mode for SDPs. Each row holds the row-major flattenings of $F_0, F_1, \dots, F_{n_x}$, each `lmi_size × lmi_size`, one after another, for a total length of `(n_x + 1) * lmi_size**2`. It returns `F_d(delta) = {"0": F0, "1": F1, ..., str(n_x): F_nx}`. The matrices must be exactly symmetric, because `solve_sdp` asserts it. Extra trailing columns are ignored (`app.py` rejects them earlier).
+This is numeric mode for SDPs. Each row holds the row-major flattenings of $F_0, F_1, \dots, F_{n_x}$, each `lmi_size × lmi_size`, one after another, for a total length of `(n_x + 1) * lmi_size**2`. It returns `F_d(delta) = {"0": F0, "1": F1, ..., str(n_x): F_nx}`. The matrices must be exactly symmetric, because `solve_sdp` asserts it. Extra trailing columns are ignored (the web solve rejects them earlier).
 
 ---
+
+# `solve_form.py`
+
+```python
+solve_form(form: dict, scenarios: numpy.ndarray | None, solver=None) -> dict
+```
+
+`solve_form` is the web interface's solve: it turns the form fields into a program, solves every $(\tau, \rho)$ pair and builds the result JSON. The Flask app (`app.py`) and the MOSEK subprocess ([`mosek_solve.py`](#mosek_solvepy)) both call it, so the two paths compute and report results in exactly the same way. Step by step:
+
+1. **Matrices.** In symbolic mode, `A_d`, `b_d` and `F_d` are built with [`generate_matrix_function`](#generate_matrix_function) and [`generate_tensor_function`](#generate_tensor_function). In numeric mode, the column count of the scenario file is checked (`rows_A*n_x + rows_A`, or `(n_x+1)*lmi_size²`) and [`generate_numeric_A_b`](#generate_numeric_a_b) or [`generate_numeric_F`](#generate_numeric_f) is used. `G`, `h`, `c` and `Q` come from [`generate_matrix`](#generate_matrix), and `E` from [`generate_tensor`](#generate_tensor); empty fields give empty arrays.
+2. **Confidence.** `parse_confidence` requires $0 < \beta < 1$. A missing or out-of-range value raises `ValueError` (`Enter the confidence parameter β, ...` or `The confidence parameter β must lie strictly between 0 and 1 (got ...)`).
+3. **Sweeps and option.** `rho` and `tau` are comma-separated lists. The selected `option` decides which apply: for `robust` and `regularization` the $\rho$ list is replaced by `[0]`, and for `robust` and `relaxation` the $\tau$ list is replaced by `[0]`, so values left in hidden fields are neither applied nor swept. `include_slack` is `True` for `relaxation` and `regularization-relaxation`, `False` for the other two options, and `None` when the form has no `option`.
+4. **Reference point and norm.** `parse_theta_bar` reads $\bar{x}$ (a JSON array or comma-separated numbers; empty means 0). `parse_norm` reads $p$: empty means 2, `inf` and `fro` are kept, and any other value must be a single number $\ge 1$.
+5. **Solve loop.** For each $\tau$, then each $\rho$, it calls `solve_lp`, `solve_qp` or `solve_sdp` with the form's solver (default `CLARABEL`) or the `solver` argument, then replaces the cost by the base cost $c^\top x$ (plus $\tfrac12 x^\top Q x$ for QP/SDP; `compute_base_cost`), then calls `quantify_risk(k, N, beta)` with the entered $\beta$. An exception inside one run is stored in that run's `errorcode` (licence errors are shortened to "MOSEK license cannot be located or is incorrect."), and the other runs continue.
+6. **Result.** A dict with one list entry per run for `optimal_x`, `optimal_s`, `optimal_cost`, `num_deltas`, `tot_con`, `active_con`, `risk`, `degeneracy`, `rho_`, `tau_`, `errorcode`, `solve_time` and `risk_time`, plus `conf` $= 1 - \beta \cdot n_{\text{attempts}}$, `n_attempts` $= n_\tau n_\rho$ and `form_data`. `tot_con` is $N$ plus the number of hard constraints (the rows of $G$, or 1 for a hard LMI), and 0 for a failed run.
+
+**Errors.** Input errors raised before the loop (an unreadable matrix, a bad $\beta$, $p < 1$, a wrong numeric column count) propagate to the caller. `app.py` returns a `ValueError` or `TypeError` (which covers these) as `{"error": "<message>"}` with HTTP 400, and the browser shows the message in a red box. Other exceptions, such as a `SyntaxError` from a malformed matrix string, still give HTTP 500; the browser's own checks normally prevent those. The `/download-mat` route stores the `None` values of failed runs as `NaN`, so **Download .MAT** works for sweeps in which some runs failed.
 
 # `mosek_solve.py`
 
@@ -343,23 +383,12 @@ According to the module docstring, MOSEK reads the location of its licence (`MOS
 
 **What the subprocess does.**
 
-1. Sets the licence environment variable from `argv[1]`, then imports the solvers.
+1. Sets the licence environment variable from `argv[1]`, then imports [`solve_form`](#solve_formpy) (and with it CVXPY and MOSEK).
 2. Redirects `print` output to stderr, so that messages such as those from `get_support` cannot corrupt the JSON on stdout.
-3. Rebuilds `A_d`, `b_d`, `F_d`, `G`, `h`, `c`, `Q` and `E` with the parsing functions above, in the same way as `app.py`.
-4. Runs the $(\tau, \rho)$ sweep with `solver = "MOSEK"` and writes the result JSON.
-5. Any uncaught exception produces `{"error": "<message>"}` with exit code 0. Licence errors are shortened to "MOSEK license cannot be located or is incorrect."
+3. Calls `solve_form(form, scenarios, solver="MOSEK")` and writes the result JSON. This is the same code as the in-process path, so $\beta$, the reported confidence, the base cost and `n_attempts` are the same.
+4. Any uncaught exception, including an input error, produces `{"error": "<message>"}` with exit code 0, which `app.py` passes on with HTTP 200; the browser shows it in the same red box.
 
-**Differences from the in-process path in `app.py`:**
-
-| | In-process (`app.py`) | MOSEK subprocess |
-|---|---|---|
-| `beta` passed to `quantify_risk` | $\beta$ as entered | $\beta / q$, where $q$ is the number of $(\tau,\rho)$ pairs |
-| Reported confidence (`conf`) | $1 - q\beta$ | $1 - \beta/q$ |
-| Reported `optimal_cost` | base cost $c^\top x$ (plus $\tfrac12 x^\top Q x$) | `prob.value`, which includes the $\tau$ and $\rho$ terms |
-| `n_attempts` in the result | present | absent |
-| Solver | the one chosen in the form | always `"MOSEK"` |
-
-**Running it by hand.** From the repository root, use `echo '<json>' | python -m src.mosek_solve /path/to/mosek.lic`. The docstring's form, `python3 src/mosek_solve.py ...`, fails with `ModuleNotFoundError: No module named 'src'`, because running a file by path puts its own folder (`src/`) on the import path instead of the repository root.
+**Running it by hand.** From the repository root, use `echo '<json>' | python -m src.mosek_solve /path/to/mosek.lic`, as the module docstring says.
 
 ---
 
@@ -377,7 +406,8 @@ print(get_solvers())
 
 # Symbolic strings -> callables of delta
 print(safe_eval("delta[0]*delta[2] + math.sin(delta[1])", [2.0, 0.0, 0.5]))
-A_d = generate_matrix_function('[["delta[0]", "-1"], ["1", "delta[1]**2"]]')
+print(safe_eval("sqrt(delta[0]) + delta[1]^2", [4.0, 3.0]))
+A_d = generate_matrix_function('[["delta[0]", -1], [1, "delta[1]^2"]]')
 print(A_d(np.array([3.0, 2.0])))
 try:
     safe_eval("__import__('os').system('ls')")
@@ -406,8 +436,9 @@ print("k =", k, " support scenarios =", idx, " degenerate =", degenerate)
 Output (CVXPY 1.7.2; the solver list depends on what is installed):
 
 ```text
-{'CLARABEL': ['LP', 'QP', 'SDP'], 'MOSEK': ['LP', 'QP', 'SDP'], 'OSQP': ['QP'], 'SCIPY': ['QP'], 'SCS': ['LP', 'QP', 'SDP']}
+{'CLARABEL': ['LP', 'QP', 'SDP'], 'MOSEK': ['LP', 'QP', 'SDP'], 'OSQP': ['QP'], 'SCIPY': ['LP'], 'SCS': ['LP', 'QP', 'SDP']}
 1.0
+11.0
 [[ 3. -1.]
  [ 1.  4.]]
 rejected: disallowed attribute access: system
@@ -419,7 +450,7 @@ The last part shows how to use `get_support` on your own CVXPY model. Keep the s
 
 ## See also
 
-- [LP.py](LP_weeds), [QP.py](QP_weeds), [SDP.py](SDP_weeds): where `get_support` and the parsers are used.
+- [LP.py](LP_weeds), [QP.py](QP_weeds), [SDP.py](SDP_weeds): where `get_support`, the input checks and the parsers are used.
 - [Risk.py](Risk_weeds): what happens to `complexity` and `degeneracy` next.
 - [Scenario Theory](Scenario_Theory): support lists, complexity and non-degeneracy.
 - [First Example: Web Interface](Web_Example): the symbolic and numeric input modes in the GUI.

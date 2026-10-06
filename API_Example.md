@@ -2,7 +2,7 @@
 
 The web interface is a thin layer over a few Python functions in `src/`. You can call these functions directly from your own scripts or notebooks, with no browser and no Flask server. This page solves the smallest-enclosing-interval LP this way. It then lists the available solvers and shows how to rerun a benchmark.
 
-The examples were run with Python 3.10.11, CVXPY 1.7.2, CLARABEL 0.11.1 and JAX 0.6.2, installed from `requirements.txt`. The README recommends Python 3.12+. The outputs below are the real outputs of those runs. The examples use the open-source solver CLARABEL so that they run without a licence. If you have a MOSEK licence, pass `solver="MOSEK"`: MOSEK is the recommended solver and was used for all published results.
+The examples were run with Python 3.10.11, CVXPY 1.7.2, CLARABEL 0.11.1 and JAX 0.6.2, installed from `requirements.txt`. Scen-Opt needs Python 3.10 or newer; 3.12 is recommended. The outputs below are the real outputs of those runs. The examples use the open-source solver CLARABEL so that they run without a licence. If you have a MOSEK licence, pass `solver="MOSEK"`: MOSEK is the recommended solver and was used for all published results.
 
 ## How to import Scen-Opt
 
@@ -34,10 +34,10 @@ The functions you will use most:
 | `generate_matrix_function`, `generate_numeric_A_b`, ... | `src.parsing` | Build $A(\delta)$, $b(\delta)$, $F_j(\delta)$ callables from strings or numeric rows |
 | `load_symbolic_program`, `load_scenarios_csv` | `benchmarks._loader` | Load a `program_symbolic.json` and a scenarios CSV |
 
-Two side effects of importing these modules:
+Two things to know about these modules:
 
-- Importing `src.Risk` turns on JAX 64-bit mode (`jax.config.update("jax_enable_x64", True)`) for the whole process.
-- The support-list routine prints short status messages to stdout (see below).
+- `quantify_risk` computes in JAX 64-bit mode, but it switches that mode on only while it runs. Other JAX code in your process keeps JAX's default (32-bit).
+- The support-list routine can print short status messages to stdout (see below).
 
 ## The example problem
 
@@ -111,9 +111,8 @@ python half_width_example.py
 Output:
 
 ```text
-Discarded 1 spuriously screened constraint(s) (strictly slack, near-threshold duals); remaining support scenarios are irreducible: non-degenerate.
 x*         = [0.5006347  0.49830997]
-cost       = 0.49830996866324645
+cost       = 0.49830996824508517
 N          = 100
 k          = 2
 degenerate = False
@@ -129,8 +128,9 @@ risk       = [0.0000, 0.2085] with confidence 1 - 1e-06
 
 See [Scenario Theory](Scenario_Theory) for what these numbers mean.
 
-The first output line comes from the support-list computation (`get_support`). An interior-point solver left a tiny dual value on one strictly slack constraint, and Scen-Opt recognized it as solver noise. Two other messages can appear:
+The support-list computation (`get_support`) prints a status line when something needs explaining; this run needed none. Three messages can appear:
 
+- "Discarded ... spuriously screened constraint(s) ..." means an interior-point solver left a tiny dual value on a constraint that is strictly slack, and Scen-Opt recognized it as solver noise. The result is still non-degenerate. (The sweep below shows this message.)
 - "PRUNE removed ... flagging degeneracy" means degeneracy was detected.
 - "Dual-screened candidates did not reproduce the optimum ..." means the screen failed, and the degeneracy flag is raised as a precaution.
 
@@ -143,11 +143,11 @@ solve_lp(deltas, A_d, b_d, G, h, c, tau=0.0, x_ref=np.array([0.0]), rho=0.0,
 
 | Argument | What to pass |
 |---|---|
-| `deltas` | `(N, q)` NumPy array, one scenario per row. `load_file` returns this shape for a CSV. |
-| `A_d`, `b_d` | Callables that take **one row** of `deltas` and return arrays of shape `(m_s, d)` and `(m_s, 1)`. |
-| `G`, `h` | Hard constraints $Gx + h \le 0$, shapes `(n, d)` and `(n, 1)`. Pass `np.array([])` for none. |
+| `deltas` | `(N, q)` NumPy array, one scenario per row. `load_file` returns this shape for a CSV. An empty array raises `ValueError`. |
+| `A_d`, `b_d` | Callables that take **one row** of `deltas` and return arrays of shape `(m_s, d)` and `(m_s, 1)`. A 1-D `b_d` result of length `m_s` is reshaped to a column. |
+| `G`, `h` | Hard constraints $Gx + h \le 0$, shapes `(n, d)` and `(n, 1)` (a 1-D `h` is reshaped to a column). Pass `np.array([])` for none. |
 | `c` | Column vector of shape `(d, 1)`. |
-| `tau`, `x_ref`, `norm_type` | Regularization $\tau \lVert x - \bar{x} \rVert_p$. `x_ref` may be a scalar (applied to every coordinate) or a length-`d` vector. `norm_type` is passed to `cvxpy.norm` (e.g. `1`, `2`, `np.inf`). |
+| `tau`, `x_ref`, `norm_type` | Regularization $\tau \lVert x - \bar{x} \rVert_p$, added only when `tau > 0`. `x_ref` may be a scalar (applied to every coordinate) or a length-`d` vector. `norm_type` is the order of the vector norm: any number $p \ge 1$, `np.inf` (or `"inf"`), or `"fro"` (the same as 2). |
 | `rho`, `include_slack` | Relaxation $\rho \sum_i \zeta_i$. `include_slack=None` creates slacks exactly when `rho != 0`. Pass `include_slack=True` to force the relaxation formulation. |
 | `solver` | CVXPY solver name as a string, or `None` to let CVXPY choose (see below). |
 
@@ -163,16 +163,16 @@ solve_lp(deltas, A_d, b_d, G, h, c, tau=0.0, x_ref=np.array([0.0]), rho=0.0,
 
 If the solver does not return `optimal` or `optimal_inaccurate`, `solve_lp` raises `ValueError`.
 
-`quantify_risk(k, N, beta)` returns the pair `(eps_lower, eps_upper)` as Python numbers. It does not look at the degeneracy flag, so check `degeneracy` yourself before using `eps_lower`.
+`quantify_risk(k, N, beta)` returns the pair `(eps_lower, eps_upper)` as Python floats. It raises `ValueError` unless $N \ge 1$, $0 \le k \le N$ and $0 < \beta < 1$. It does not look at the degeneracy flag, so check `degeneracy` yourself before using `eps_lower`.
 
 ## Other ways to build $A(\delta)$ and $b(\delta)$
 
-**From strings**, the same way the web interface's symbolic mode does. A restricted evaluator accepts only numbers, `+ - * / // % **`, `delta[i]` and `math.<function>(...)`:
+**From strings**, the same way the web interface's symbolic mode does. A restricted evaluator accepts numbers, `+ - * / // % **` (and `^` for power), `delta[i]`, common functions and constants such as `sin`, `exp`, `sqrt`, `abs`, `pi` and `e`, and `math.<function>(...)`; the full list is on [Miscellaneous.py](Misc_weeds#expression-syntax). Entries may also be plain numbers:
 
 ```python
 from src.parsing import generate_matrix_function
 
-A_d = generate_matrix_function("[['-1', '-1'], ['1', '-1']]")
+A_d = generate_matrix_function("[[-1, -1], [1, -1]]")
 b_d = generate_matrix_function("[['delta[0]'], ['-delta[0]']]")
 ```
 
@@ -237,17 +237,18 @@ print("LP-capable:", [name for name, kinds in solvers.items() if "LP" in kinds])
 With the packages from `requirements.txt`, the output was:
 
 ```text
-{'CLARABEL': ['LP', 'QP', 'SDP'], 'MOSEK': ['LP', 'QP', 'SDP'], 'OSQP': ['QP'], 'SCIPY': ['QP'], 'SCS': ['LP', 'QP', 'SDP']}
-LP-capable: ['CLARABEL', 'MOSEK', 'SCS']
+{'CLARABEL': ['LP', 'QP', 'SDP'], 'MOSEK': ['LP', 'QP', 'SDP'], 'OSQP': ['QP'], 'SCIPY': ['LP'], 'SCS': ['LP', 'QP', 'SDP']}
+LP-capable: ['CLARABEL', 'MOSEK', 'SCIPY', 'SCS']
 ```
 
-`requirements-solvers.txt` lists further open-source solvers (CVXOPT, ECOS, PIQP, PROXQP, HiGHS, DAQP). Solvers missing from Scen-Opt's capability table default to all three types.
+`requirements-solvers.txt` lists further open-source solvers (CVXOPT, ECOS, PIQP, PROXQP, HiGHS, DAQP). For an installed solver that is missing from Scen-Opt's capability table, the program types are taken from CVXPY's own solver metadata (see [Miscellaneous.py](Misc_weeds#get_solvers)).
 
 Pass the chosen name as `solver="..."`. Some practical points:
 
 - **`solver=None` lets CVXPY choose.** `requirements.txt` installs the `Mosek` package, and CVXPY may then pick MOSEK. Without a valid licence, the solve fails with a licence error; the example above failed this way with an expired licence. Name the solver explicitly to avoid this.
-- **Accuracy matters for $k$.** The support-list routine compares optimal values to a relative tolerance of $10^{-6}$, so low-accuracy solvers can inflate $k$. On this example, SCS returned $k = 99$ with the degeneracy flag raised, while CLARABEL returned $k = 2$. Prefer an interior-point solver such as CLARABEL or MOSEK.
-- **MOSEK** needs a licence file (by default `~/mosek/mosek.lic`). All benchmark `run.py` scripts call MOSEK; see below.
+- **Accuracy matters for $k$.** The support-list routine compares optimal values to a relative tolerance of $10^{-6}$, so low-accuracy solvers can inflate $k$. On this example, SCS, SCIPY and CLARABEL all return $k = 2$. On the 200-point example of [LP.py](LP_weeds#example), however, the first-order solver SCS returned $k = 31$ with the degeneracy flag raised, while CLARABEL returned $k = 2$. Prefer an interior-point solver such as MOSEK or CLARABEL.
+- **LP-only and QP-only solvers.** Without regularization ($\tau = 0$) a scenario LP is a pure LP, so LP solvers such as SCIPY can solve it. The regularization term with $p \ne 1, \infty$ adds a cone that SCIPY and OSQP cannot handle.
+- **MOSEK** needs a licence file (by default `~/mosek/mosek.lic`). The benchmark `run.py` scripts use MOSEK unless you pass `--solver`; see below.
 
 ## Relaxation and parameter sweeps
 
@@ -280,9 +281,11 @@ print("overall confidence:", 1 - beta * len(rhos))
 ```
 
 ```text
-rho=0.05  c'x=0.4204  violated=20  k=20  risk=[0.0433, 0.4719]
+rho=0.05  c'x=0.4205  violated=20  k=20  risk=[0.0433, 0.4719]
 rho=0.1   c'x=0.4644  violated=10  k=10  risk=[0.0000, 0.3432]
-rho=0.25  c'x=0.4910  violated=4   k=4   risk=[0.0000, 0.2476]
+Discarded 1 spuriously screened constraint(s) (strictly slack, near-threshold duals); remaining support scenarios are irreducible: non-degenerate.
+rho=0.25  c'x=0.4911  violated=4   k=4   risk=[0.0000, 0.2476]
+Discarded 1 spuriously screened constraint(s) (strictly slack, near-threshold duals); remaining support scenarios are irreducible: non-degenerate.
 rho=1.0   c'x=0.4983  violated=0   k=2   risk=[0.0000, 0.2085]
 overall confidence: 0.999996
 ```
@@ -292,6 +295,7 @@ Some notes on this output:
 - Violated scenarios always belong to the support list, so a cheaper interval (small $\rho$) comes with a larger $k$ and a higher certified risk.
 - The last line applies the union bound: all four certificates hold together with confidence $1 - 4\beta$. The web interface does this bookkeeping for you; in your own loops you must do it yourself.
 - With `include_slack=True` and `rho=0`, this problem is unbounded and `solve_lp` raises `ValueError` (status `unbounded`).
+- These values of $\rho$ are of the form $0.5/n$, for which several intervals are optimal (see [First Example: Web Interface](Web_Example#optional-a-relaxation-sweep)). The optimal objective is unique, but $c^\top x$ can differ in the last digit between solvers or versions.
 
 See [Scenario Theory](Scenario_Theory) for the background.
 
@@ -307,11 +311,12 @@ solve_sdp(deltas, F_d, E, c, Q, tau=0.0, x_ref=np.array([0.0]), rho=0.0,
           norm_type=2, solver=None, include_slack=None)
 ```
 
-- `Q` must be symmetric positive semidefinite.
+- `Q` must be symmetric positive semidefinite, up to a small tolerance (so rank-deficient matrices such as $D^\top D$ are accepted); otherwise an `AssertionError` is raised.
 - For `solve_sdp`:
-  - `F_d(delta)` returns a dict of symmetric matrices keyed `'0'` (constant term), `'1'`, ..., `'d'`. The scenario constraint is $F_0(\delta_i) + \sum_j x_j F_j(\delta_i) \preceq \zeta_i I$.
-  - `E` is a dict in the same format for the hard LMI. Pass `{}` for none.
-  - `c` is a vector of shape `(d,)`.
+  - `F_d(delta)` returns a dict of symmetric matrices keyed `'0'` (constant term), `'1'`, ..., `'d'`; integer keys `0, 1, ..., d` work too. The scenario constraint is $F_0(\delta_i) + \sum_j x_j F_j(\delta_i) \preceq \zeta_i I$.
+  - `E` is a dict in the same format for the hard LMI. Pass `None` or `{}` for none.
+  - `c` is a vector of shape `(d,)` or `(d, 1)`; it sets $d$.
+  - `Q` may be `None` or an empty array when there is no quadratic term.
 
 See [Quadratic Programs](Quadratic_Programs) and [Semidefinite Programs](Semidefinite_Programs) for worked examples.
 
@@ -330,7 +335,13 @@ What `run.py` does:
 - It loads `data/program_symbolic.json` through `benchmarks/_loader.py`, and loads `data/scenarios.csv` and `parameters.txt`. In `parameters.txt`, `confidence` is $1 - \beta$ (here `0.999999`).
 - It prints the results and **overwrites** `results/metrics.json` and `results/solution.csv`.
 
-**All `run.py` scripts call `solver='MOSEK'`.** Without a valid MOSEK licence they stop with a message such as `Solver failed: rescode.err_license_expired(1001): The license has expired.` To use an open-source solver, change that argument in `run.py`, for example to `solver='CLARABEL'`. (`run.py` still prints "Solving LP with MOSEK...", because that message is fixed text.) With CLARABEL the interval benchmark prints:
+**Every `run.py` takes `--solver`**, with MOSEK as the default because it produced the published results. Without a valid MOSEK licence the default run stops with a message such as `Solver failed: rescode.err_license_expired(1001): The license has expired.` To use an open-source solver, pass it on the command line:
+
+```bash
+python run.py --solver CLARABEL
+```
+
+The same works from the repository root, e.g. `python benchmarks/LP_half_width_2d/run.py --solver CLARABEL`. With CLARABEL the interval benchmark prints (after a header and "Solving LP with CLARABEL..."):
 
 ```text
 -----------------------------------------------------------------

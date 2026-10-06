@@ -19,7 +19,7 @@ This page is the developer reference. For a walkthrough of the four formulations
 \end{aligned}
 ```
 
-where $\bar{x}$ is `x_ref`. All inequalities hold element by element. Each scenario contributes $m_s$ rows, and all of them share the same scalar slack $\zeta_i$. When slack is disabled, $\zeta \equiv 0$.
+where $\bar{x}$ is `x_ref`. All inequalities hold element by element. Each scenario contributes $m_s$ rows, and all of them share the same scalar slack $\zeta_i$. When slack is disabled, $\zeta \equiv 0$. The term $\tau \lVert x - \bar{x} \rVert_p$ is added only when $\tau > 0$.
 
 The four formulations used in the web interface map onto the arguments like this:
 
@@ -48,17 +48,17 @@ x_out, zeta_out, cost_out, N, complexity, constraints, degeneracy = solve_lp(
 
 | Name | Type / shape | Default | Meaning |
 |---|---|---|---|
-| `deltas` | `numpy.ndarray`, shape `(N, q)` or `(N,)` | required | The scenarios $\delta_1,\dots,\delta_N$, one per row. `N = deltas.shape[0]`. Each row `deltas[i]` goes unchanged to `A_d` and `b_d`. If `deltas` is 1-D, each call gets a scalar. It must be a NumPy array, because `.shape` is read. |
+| `deltas` | `numpy.ndarray`, shape `(N, q)` or `(N,)` | required | The scenarios $\delta_1,\dots,\delta_N$, one per row. `N = len(deltas)`. Each row `deltas[i]` goes unchanged to `A_d` and `b_d`. If `deltas` is 1-D, each call gets a scalar. An empty `deltas` (or `None`) raises `ValueError`. |
 | `A_d` | callable, `δ → ndarray (m_s, n)` | required | Returns $A(\delta)$. It must return a 2-D array. The number of decision variables is taken from `n = A_d(deltas[0]).shape[1]`. |
-| `b_d` | callable, `δ → ndarray (m_s, 1)` | required | Returns $b(\delta)$ as a **column** `(m_s, 1)`. If it returns a 1-D `(m_s,)` array, CVXPY broadcasts `A@x + b` to `(m_s, m_s)` without any error, which gives a different problem whenever $m_s > 1$ (see [Pitfalls](#pitfalls)). |
+| `b_d` | callable, `δ → ndarray (m_s, 1)` or `(m_s,)` | required | Returns $b(\delta)$. The result is reshaped to a column `(m_s, 1)`, so a 1-D array gives the same constraints. |
 | `G` | `numpy.ndarray`, `(p, n)` | required | Hard-constraint matrix. Pass `np.array([])` if there are no hard constraints. |
-| `h` | `numpy.ndarray`, `(p, 1)` | required | Hard-constraint offset, as a column (same broadcasting caveat as `b_d`). If either `G` or `h` has `size == 0`, no hard constraint is added. |
+| `h` | `numpy.ndarray`, `(p, 1)` or `(p,)` | required | Hard-constraint offset, reshaped to a column. If either `G` or `h` has `size == 0`, no hard constraint is added. |
 | `c` | `numpy.ndarray`, `(n, 1)` or `(n,)` | required | Linear cost vector. |
 | `tau` | `float` | `0.0` | Regularization weight $\tau$. |
 | `x_ref` | scalar or array with 1 or `n` entries | `np.array([0.0])` | Regularization centre $\bar{x}$. It is flattened first. One entry is copied to every coordinate. `n` entries are reshaped to `(n, 1)`. Any other size raises `ValueError`. |
 | `rho` | `float` | `0.0` | Slack penalty $\rho$. When `include_slack=None`, it also decides whether slack variables exist. |
-| `norm_type` | `1`, `2`, `"inf"` / `np.inf`, `"fro"`, `"nuc"` | `2` | Passed as `p` to `cvxpy.norm(x - x_ref, p)`. Because `x` is an `(n, 1)` column, CVXPY applies a *matrix* norm. For a single column, `1`, `2` and `inf` equal the vector norms, and `"fro"` and `"nuc"` equal the 2-norm. Any other `p` (for example `3`) raises `RuntimeError: Unsupported matrix norm.` |
-| `solver` | `str` or `None` | `None` | CVXPY solver name. It is used for the main solve and for every re-solve inside [`get_support`](Misc_weeds#get_support). `None` lets CVXPY choose. The web interface sends the solver picked in its dropdown, and `app.py` falls back to `"CLARABEL"` if none is sent. See [Solver compatibility](#solver-compatibility). |
+| `norm_type` | any number `p >= 1`, `"inf"` / `np.inf`, `"fro"` | `2` | Order of the vector norm of `x - x_ref` (the column is flattened first). `"fro"` is the 2-norm. Used only when `tau > 0`. |
+| `solver` | `str` or `None` | `None` | CVXPY solver name. It is used for the main solve and for every re-solve inside [`get_support`](Misc_weeds#get_support). `None` lets CVXPY choose. The web interface sends the solver picked in its dropdown, and falls back to `"CLARABEL"` if none is sent. See [Solver compatibility](#solver-compatibility). |
 | `include_slack` | `bool` or `None` | `None` | `True` always adds $\zeta \ge 0$, even when `rho == 0`. The problem is then normally unbounded, and `ValueError` is raised. `False` never adds slack: $\zeta \equiv 0$ and the $\rho$ term is the constant 0. `None` adds slack exactly when `rho != 0`. |
 
 ## Returns
@@ -70,7 +70,7 @@ x_out, zeta_out, cost_out, N, complexity, constraints, degeneracy = solve_lp(
 | `x_out` | `numpy.ndarray`, `(n, 1)` | Optimal $x$, read straight after the main solve. |
 | `zeta_out` | `numpy.ndarray`, `(N,)` | Optimal slacks when slack is enabled, otherwise `np.zeros(N)`. A positive entry marks a violated scenario. |
 | `cost_out` | `float` | `prob.value`, the **full** objective, including the $\tau$ and $\rho$ terms. The web interface shows $c^\top x$ instead. |
-| `N` | `int` | Number of scenarios, `deltas.shape[0]`. |
+| `N` | `int` | Number of scenarios, `len(deltas)`. |
 | `complexity` | `int` | $k$, the number of **scenarios** in the support list found by [`get_support`](Misc_weeds#get_support). It counts scenarios, not rows. |
 | `constraints` | `list` of `N` `cvxpy.constraints.Inequality` | The scenario constraints, one per scenario, in the same order as `deltas`. Hard constraints are not included. See the caveat below. |
 | `degeneracy` | `bool` | `True` when `get_support` could not certify that the support list is the unique one. The lower risk bound is then not certified (see [Risk.py](Risk_weeds#degeneracy)). |
@@ -83,7 +83,7 @@ x_out, zeta_out, cost_out, N, complexity, constraints, degeneracy = solve_lp(
 
 | Exception | When |
 |---|---|
-| `IndexError` | `deltas` has no rows. `A_d(deltas[0])` fails before the row-count check runs, so the code's own `ValueError` ("The input deltas must have at least one row.") is not reached for an empty array. |
+| `ValueError` | `deltas` is empty or `None`: ``The input `deltas` must have at least one row.`` |
 | `ValueError` | `x_ref` has neither 1 nor `n` entries. |
 | `ValueError` | The solve status is not `"optimal"` or `"optimal_inaccurate"` (for example `"infeasible"`, `"unbounded"` or `"user_limit"`). The message gives the status, the objective value and `x`. |
 | `cvxpy.error.SolverError` | The solver is not installed, or it cannot handle the cones in the problem (see [Solver compatibility](#solver-compatibility)). |
@@ -93,20 +93,21 @@ x_out, zeta_out, cost_out, N, complexity, constraints, degeneracy = solve_lp(
 
 ## How it works
 
-1. **Dimensions.** `n = A_d(deltas[0]).shape[1]` and `N = deltas.shape[0]`.
+1. **Dimensions.** `N = check_scenarios(deltas)` (that is, `len(deltas)`, after checking that `deltas` is not empty) and `n = A_d(deltas[0]).shape[1]`.
 2. **Variables.** `x = cp.Variable((n, 1))`. If slack is enabled (see `include_slack`), `zeta = cp.Variable(N, nonneg=True)`. Otherwise `zeta = np.zeros(N)`.
 3. **Scenario constraints.** For each `i`, in a plain Python loop:
    ```python
-   constraints.append(A_d(deltas[i]) @ x + b_d(deltas[i]) <= zeta[i])
+   b_i = np.asarray(b_d(deltas[i]), dtype=float).reshape(-1, 1)   # b(δ) as a column
+   constraints.append(A_d(deltas[i]) @ x + b_i <= zeta[i])
    ```
    Each scenario gives **one** CVXPY `Inequality` with $m_s$ rows, and the scalar `zeta[i]` is broadcast across those rows. This is why the complexity counts scenarios, not rows. `A_d` and `b_d` are each called once per scenario. `A_d` is also called on `deltas[0]` to find the dimensions.
-4. **Hard constraints.** `non_risk_constraints = [G @ x + h <= 0]`, or `[]` if `G` or `h` is empty. They live in a separate list, so every re-solve enforces them but they are never support-list candidates and never count towards $k$.
+4. **Hard constraints.** `non_risk_constraints = [G @ x + h <= 0]` (with `G` made 2-D and `h` reshaped to a column), or `[]` if `G` or `h` is empty. They live in a separate list, so every re-solve enforces them but they are never support-list candidates and never count towards $k$.
 5. **Regularization centre.** `x_ref` is flattened and reshaped to `(n, 1)`, either by copying a single value or by reshaping `n` values.
 6. **Objective.**
    ```python
-   objective = cp.Minimize(c.T @ x + tau * cp.norm(x - x_ref, norm_type) + rho * cp.sum(zeta))
+   objective = cp.Minimize(c.T @ x + regularization_term(tau, x, x_ref, norm_type) + rho * cp.sum(zeta))
    ```
-   The norm term is **always** in the model, even when `tau == 0`. With the default `norm_type=2` it adds a second-order cone, so pure LP solvers reject the problem (see below).
+   [`regularization_term`](Misc_weeds#regularization_term) returns `tau * cp.norm(x - x_ref, p)`, with `x - x_ref` flattened to a vector and `"fro"` mapped to 2. When `tau == 0` it returns 0, so the norm is not in the model and a robust or relaxed LP is a pure LP.
 7. **Solve.** `prob = cp.Problem(objective, constraints + non_risk_constraints)` and then `prob.solve(solver=solver)`, with the solver's default settings (no options are passed). Any status other than `optimal` or `optimal_inaccurate` raises `ValueError`.
 8. **Support list and degeneracy.** The function calls `get_support(constraints, non_risk_constraints, prob, objective, solver=solver)` with its defaults `threshold=1e-8` and `sol_tol=1e-6`. In short:
    - **Screen.** Keep each scenario whose dual has $\max\lvert\lambda\rvert > 10^{-8}$. Such a scenario is active or violated. Under relaxation, the duals of a violated scenario sum to $\rho$ (stationarity in $\zeta_i$). This was checked numerically on the example problem with `rho=0.1`: every violated scenario had dual sum `0.1`.
@@ -144,38 +145,46 @@ There is none. The scenario loop, the dual screen, the pruning loop and all re-s
 
 ### Solver compatibility
 
-Because the norm term is always present, the cones that reach the solver depend on `norm_type`:
+The cones that reach the solver depend on `tau` and `norm_type`:
 
-| `norm_type` | Cones produced | Solvers that can accept it (CVXPY 1.7.2 solver metadata) |
+| Case | Cones produced | Solvers that can accept it (CVXPY 1.7.2 solver metadata) |
 |---|---|---|
-| `2`, `"fro"`, `"nuc"` | linear + second-order cone | conic solvers such as `CLARABEL`, `SCS`, `ECOS`, `CVXOPT`, `MOSEK` |
-| `1`, `"inf"` | linear only | also LP solvers such as `SCIPY`, `GLPK`, `HIGHS` |
+| `tau == 0` (robust or relaxed LP) | linear only | any LP solver, e.g. `SCIPY`, `GLPK`, `HIGHS`, as well as the conic solvers |
+| `tau > 0`, `norm_type` `1` or `"inf"` | linear only | as above |
+| `tau > 0`, `norm_type` `2` or `"fro"` | linear + second-order cone | conic solvers such as `CLARABEL`, `SCS`, `ECOS`, `CVXOPT`, `MOSEK` |
+| `tau > 0`, any other `p` | linear + power cone | `CLARABEL`, `SCS`, `MOSEK` |
 
-Tested with CVXPY 1.7.2: `SCIPY` fails with the default `norm_type=2` (`SolverError`) and solves the same LP with `norm_type=1`. `OSQP` cannot take the second-order cone either. With `norm_type=1` it does return a solution, but its duals were too inaccurate for the screen, which forced the fallback path (`degeneracy=True` and a very large `k`). An interior-point conic solver such as `CLARABEL` or `MOSEK` is the safe choice when you need the complexity.
+Tested with CVXPY 1.7.2 on the example below:
+
+- `SCIPY` solves the robust LP ($k = 2$) and the relaxed LP ($k = 10$), and with `tau > 0` it works for `norm_type=1` but fails for `norm_type=2` (`SolverError`).
+- `OSQP` solves the robust LP ($k = 2$), but on the relaxed LP its duals are too inaccurate for the screen: the fallback path runs and reports `degeneracy=True` with $k = 164$. This is why the web interface offers OSQP for QPs only.
+- `SCS` solves the robust LP but returns $k = 31$ with `degeneracy=True`, where the true $k$ is 2.
+
+An interior-point solver such as `MOSEK` (recommended) or `CLARABEL` is the safe choice when you need the complexity.
 
 ---
 
 ## Pitfalls
 
-- **Return column vectors from `b_d`, and pass `h` as a column.** In the example below, a `b_d` that returned `np.array([d[0], -d[0]])` instead of `np.array([[d[0]], [-d[0]]])` ran with only a CVXPY `UserWarning` about the canonicalization backend. It gave `x = [0, 2.398]` and `k = 1` instead of `x = [-0.198, 2.200]` and `k = 2`, because each scenario constraint had become `(2, 2)`.
 - **Strings are not accepted directly.** `A_d` and `b_d` must be Python callables. To build them from strings such as `"delta[0]*delta[2]"`, use [`generate_matrix_function`](Misc_weeds#generate_matrix_function).
 - **`cost_out` includes the penalty terms.** Compute `float(c.ravel() @ x_out.ravel())` if you only want $c^\top x$.
 
 ## How the web interface calls it
 
-`app.py` calls
+The web interface's solve code, `solve_form` in [`src/solve_form.py`](Misc_weeds#solve_formpy), calls
 
 ```python
-solve_lp(scenarios, A_d, b_d, G, h_vec, c, tau, theta_bar, rho, p, solver, include_slack=include_slack)
+solve_lp(scenarios, A_d, b_d, G, h_vec, c, tau, theta_bar, rho, p, run_solver, include_slack=include_slack)
 ```
 
 once for every $(\tau, \rho)$ pair in the comma-separated sweep fields:
 
 - In symbolic mode, `A_d` and `b_d` come from [`generate_matrix_function`](Misc_weeds#generate_matrix_function). In numeric mode they come from [`generate_numeric_A_b`](Misc_weeds#generate_numeric_a_b).
+- The selected option decides which parameters apply: `rho` is set to 0 for `robust` and `regularization`, and `tau` to 0 for `robust` and `relaxation`, whatever the hidden fields contain.
 - `include_slack` is `True` for the options `relaxation` and `regularization-relaxation`, and `False` for `robust` and `regularization`.
-- `p` is parsed from the form: `"inf"` becomes `np.inf`, `"fro"` stays a string, and anything else goes through `float(...)`.
+- `p` is parsed from the form: `"inf"` becomes `np.inf`, `"fro"` stays a string, and anything else goes through `float(...)` and must be at least 1.
 - The cost shown is $c^\top x$, not `cost_out`.
-- If a MOSEK licence is uploaded, the solve runs in a subprocess with `solver="MOSEK"` (see [`mosek_solve.py`](Misc_weeds#mosek_solvepy)).
+- If a MOSEK licence is uploaded, the same `solve_form` runs in a subprocess with `solver="MOSEK"` (see [`mosek_solve.py`](Misc_weeds#mosek_solvepy)).
 
 ---
 
@@ -222,7 +231,7 @@ Output (CVXPY 1.7.2, CLARABEL):
 x = [-0.19792014  2.20031272]  cost = 2.200313  N = 200  k = 2  degenerate = False
 support scenarios: argmin = 159  argmax = 79
 risk in [0.0000, 0.1101] with confidence 1 - 1e-6
-relaxed x = [-0.10874813  1.86700071]  k = 10  violated = 10  degenerate = False
+relaxed x = [-0.10880633  1.86414658]  k = 10  violated = 10  degenerate = False
 risk in [0.0000, 0.1852] with confidence 1 - 1e-6
 PRUNE removed 1 active/violated support scenario(s) (3 screened -> 2 irreducible); flagging degeneracy (lower risk bound not certified).
 duplicated max: N = 201  k = 2  degenerate = True
