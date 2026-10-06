@@ -81,7 +81,7 @@ With only `requirements.txt` installed, this prints `['CLARABEL', 'MOSEK', 'OSQP
 | QP | CLARABEL, MOSEK, OSQP, SCS |
 | SDP | CLARABEL, MOSEK, SCS |
 
-SCIPY solves LPs only and OSQP solves QPs only. Neither can handle the second-order or power cone that the regularization term adds for $p \ne 1, \infty$ (including the default $p = 2$). The QP tab then hides OSQP; the LP tab still lists SCIPY, but the solve fails, so use $p = 1$ or `inf` with SCIPY. CLARABEL is the first entry and is selected by default. See [Miscellaneous.py](Misc_weeds#solver_capabilities) for how the list is built.
+SCIPY solves LPs only and OSQP solves QPs only. Neither can handle the second-order or power cone that the regularization term adds for $p \ne 1, \infty$ (including the default $p = 2$). The web interface then hides OSQP on the QP tab and SCIPY on the LP tab; with $p = 1$ or `inf`, both are offered. CLARABEL is the first entry and is selected by default. See [Miscellaneous.py](Misc_weeds#solver_capabilities) for how the list is built.
 
 ### MOSEK licence
 

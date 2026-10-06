@@ -31,7 +31,7 @@ These modules contain the helpers that the three solvers ([LP](LP_weeds), [QP](Q
 | `SCS` | LP, QP, SDP | linear, SOC, exp, power, PSD | All three program types, but a first-order solver: its accuracy can inflate $k$ (see [LP.py](LP_weeds#solver-compatibility)). |
 | `MOSEK` | LP, QP, SDP | linear, SOC, PSD, exp, power | All three program types (needs a licence). The recommended solver. |
 | `CVXOPT` | LP, QP, SDP | linear, SOC, PSD | All three program types. |
-| `ECOS` | LP, QP | linear, SOC, exp | No PSD support. QPs are solved through second-order cones in Python; the web interface's cone map (below) has no QP entry for ECOS, so the QP tab does not offer it. |
+| `ECOS` | LP, QP | linear, SOC, exp | No PSD support. QPs are solved through second-order cones. |
 | `GUROBI`, `CPLEX` | LP, QP | linear, SOC, quadratic objective | No PSD support. |
 | `SCIP` | LP, QP | linear, SOC | No PSD support. |
 | `SDPA` | SDP | linear, PSD | SDP only. |
@@ -47,7 +47,7 @@ Two things affect every row:
 - **The regularization term decides the cones.** `solve_lp`, `solve_qp` and `solve_sdp` add $\tau\lVert x-\bar x\rVert_p$ only when $\tau > 0$ (see [`regularization_term`](#regularization_term)). Without it, or with $p = 1$ or `inf`, an LP needs only linear constraints and a QP only a QP interface. With $p = 2$ or `fro` the term adds a second-order cone, and any other $p$ a power cone, so the solvers without those cones (the LP and QP solvers above) cannot be used.
 - **Unlisted solvers get their types from CVXPY.** For an installed solver that is missing from the table, [`get_solvers`](#get_solvers) calls `_cvxpy_capabilities(name)`, which reads CVXPY's metadata: LP if CVXPY has any conic or QP interface for it, QP if it has a QP interface or second-order cones, and SDP if it accepts PSD cones. For example, `ECOS_BB` and `XPRESS` get `['LP', 'QP']`, `COPT` gets `['LP', 'QP', 'SDP']` and `PDLP` gets `['LP']`. A solver for which this gives no type (e.g. `KNITRO`) is left out of the list.
 
-The web interface narrows the dropdown further in the browser, using the cones that the active tab and regularization norm need (the `SOLVER_CONE_SUPPORT` map in `static/js/main.js`). For example, OSQP is hidden on the QP tab when regularization uses $p = 2$. The SDP tab always asks for QP support as well, so SDP-only solvers such as SDPA are not offered there. Solvers missing from that map, such as SCIPY, are never hidden by this check.
+The web interface narrows the dropdown further in the browser, using the cones that the active tab and regularization norm need (the `SOLVER_CONE_SUPPORT` map in `static/js/main.js`). For example, OSQP is hidden on the QP tab, and SCIPY on the LP tab, when the regularization uses $p = 2$. A quadratic cost counts as supported by any solver with second-order cones, so ECOS is offered on the QP tab. On the SDP tab, QP support is only required when $Q$ has a nonzero entry, so SDP-only solvers such as SDPA are offered when $Q = 0$. Solvers missing from the map are never hidden by this check.
 
 ## `get_solvers`
 
@@ -96,7 +96,7 @@ Returns the number of scenarios `N = len(deltas)`. If `deltas` is `None` or empt
 check_psd(Q, tol=1e-9) -> numpy.ndarray
 ```
 
-Checks that `Q` is symmetric and positive semidefinite, and returns $\tfrac12 (Q + Q^\top)$. Both checks use the absolute tolerance `tol * max(1, max|Q_jk|)`: symmetry with `np.allclose(Q, Q.T, rtol=0, atol=...)`, and semidefiniteness by requiring the smallest eigenvalue from `np.linalg.eigvalsh` to be at least minus that tolerance. Rank-deficient matrices such as $D^\top D$, whose zero eigenvalues come out as about $-10^{-16}$, therefore pass. A failure raises `AssertionError` (`"Q must be symmetric"` or `"Q must be positive semi-definite (eigenvalues: ...)"`). Used by `solve_qp` and `solve_sdp`; see [QP.py](QP_weeds#validation-of-q).
+Checks that `Q` is symmetric and positive semidefinite, and returns $\tfrac12 (Q + Q^\top)$. Both checks use the absolute tolerance `tol * max(1, max|Q_jk|)`: symmetry with `np.allclose(Q, Q.T, rtol=0, atol=...)`, and semidefiniteness by requiring the smallest eigenvalue from `np.linalg.eigvalsh` to be at least minus that tolerance. Rank-deficient matrices such as $D^\top D$, whose zero eigenvalues come out as about $-10^{-16}$, therefore pass, and any such tiny negative eigenvalues are then rounded up to zero, so the returned matrix is exactly positive semidefinite. A failure raises `AssertionError` (`"Q must be symmetric"` or `"Q must be positive semi-definite (eigenvalues: ...)"`). Used by `solve_qp` and `solve_sdp`; see [QP.py](QP_weeds#validation-of-q).
 
 ## `regularization_term`
 
@@ -293,7 +293,7 @@ safe_eval(expr: str | number, delta=None) -> number
 | `expr` | One cell: an expression string, or a plain number (`int`, `float` or a NumPy number), which is returned as a `float`. |
 | `delta` | The vector that `delta[i]` reads from (a scalar counts as a vector with one component), or `None` for constant expressions. If `delta` is `None` and the expression mentions it, `ValueError("delta is not available in this expression")` is raised. |
 
-It returns a Python `int` or `float`, or a NumPy scalar when `delta` is a NumPy array. Disallowed syntax, an index out of range, wrong function arguments and math domain errors (`sqrt(-1)`) raise `ValueError`. Other runtime errors, such as `ZeroDivisionError` or `OverflowError` (`exp(1000)`), propagate unchanged.
+It returns a Python `int` or `float`, or a NumPy scalar when `delta` is a NumPy array. Disallowed or malformed syntax, an index out of range, wrong function arguments, math domain errors (`sqrt(-1)`), division by zero, overflow (`exp(1000)`) and non-numeric entries all raise `ValueError`. Matrix strings that cannot be read (e.g. a missing bracket) also raise `ValueError`.
 
 ## `generate_matrix_function`
 
@@ -367,7 +367,7 @@ solve_form(form: dict, scenarios: numpy.ndarray | None, solver=None) -> dict
 5. **Solve loop.** For each $\tau$, then each $\rho$, it calls `solve_lp`, `solve_qp` or `solve_sdp` with the form's solver (default `CLARABEL`) or the `solver` argument, then replaces the cost by the base cost $c^\top x$ (plus $\tfrac12 x^\top Q x$ for QP/SDP; `compute_base_cost`), then calls `quantify_risk(k, N, beta)` with the entered $\beta$. An exception inside one run is stored in that run's `errorcode` (licence errors are shortened to "MOSEK license cannot be located or is incorrect."), and the other runs continue.
 6. **Result.** A dict with one list entry per run for `optimal_x`, `optimal_s`, `optimal_cost`, `num_deltas`, `tot_con`, `active_con`, `risk`, `degeneracy`, `rho_`, `tau_`, `errorcode`, `solve_time` and `risk_time`, plus `conf` $= 1 - \beta \cdot n_{\text{attempts}}$, `n_attempts` $= n_\tau n_\rho$ and `form_data`. `tot_con` is $N$ plus the number of hard constraints (the rows of $G$, or 1 for a hard LMI), and 0 for a failed run.
 
-**Errors.** Input errors raised before the loop (an unreadable matrix, a bad $\beta$, $p < 1$, a wrong numeric column count) propagate to the caller. `app.py` returns a `ValueError` or `TypeError` (which covers these) as `{"error": "<message>"}` with HTTP 400, and the browser shows the message in a red box. Other exceptions, such as a `SyntaxError` from a malformed matrix string, still give HTTP 500; the browser's own checks normally prevent those. The `/download-mat` route stores the `None` values of failed runs as `NaN`, so **Download .MAT** works for sweeps in which some runs failed.
+**Errors.** Input errors raised before the loop (an unreadable matrix, a bad $\beta$, $p < 1$, a wrong numeric column count) propagate to the caller. `app.py` returns a `ValueError` or `TypeError` (which covers these) as `{"error": "<message>"}` with HTTP 400, and the browser shows the message in a red box. This includes malformed matrix strings and entries that cannot be evaluated, such as `exp(1000)` or `1/0`. The `/download-mat` route stores the `None` values of failed runs as `NaN`, so **Download .MAT** works for sweeps in which some runs failed.
 
 # `mosek_solve.py`
 

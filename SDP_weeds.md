@@ -106,10 +106,11 @@ x_out, zeta_out, cost_out, N, complexity, constraints, degeneracy = solve_sdp(
 4. **Hard LMI.** If `E` is truthy (not `None`, not `{}`), the same sum over `E` gives `non_risk_constraints = [expr << 0]`. Otherwise the list is empty. The hard LMI is always enforced and is never a support-list candidate.
 5. **Objective.**
    ```python
-   objective = cp.Minimize((1/2) * cp.quad_form(x, cp.psd_wrap(Q)) + c.T @ x
+   quadratic = (1/2) * cp.quad_form(x, cp.psd_wrap(Q)) if np.any(Q) else 0
+   objective = cp.Minimize(quadratic + c.T @ x
                            + regularization_term(tau, x, x_ref, norm_type) + rho * cp.sum(zeta))
    ```
-   Before this, `x_ref` is flattened to a scalar or a length-`n` vector. As in the QP, `cp.psd_wrap` tells CVXPY to trust the check already made on `Q`, and the norm term is left out when `tau == 0`.
+   Before this, `x_ref` is flattened to a scalar or a length-`n` vector. As in the QP, `cp.psd_wrap` tells CVXPY to trust the check already made on `Q`, and the norm term is left out when `tau == 0`. The quadratic term is also left out when $Q = 0$: CVXPY would still add a cone for it, which solvers without second-order cones (e.g. SDPA) cannot handle.
 6. **Solve and check the status.** `prob.solve(solver=solver)` runs with default settings. The status must be `optimal` or `optimal_inaccurate`.
 7. **Support list and degeneracy.** `get_support(constraints, non_risk_constraints, prob, objective, solver=solver)` works exactly as for the LP (see [Misc_weeds](Misc_weeds#get_support)). Only the way an LMI is screened and tested differs, as described next.
 
@@ -130,7 +131,7 @@ There is none. `F_d` is evaluated and the LMIs are built in a sequential loop, a
 
 ### Solver compatibility
 
-The problem always contains PSD cones. According to CVXPY 1.7.2's solver metadata, the solvers that accept PSD constraints are `CLARABEL`, `SCS`, `MOSEK`, `CVXOPT`, `SDPA` and `COPT`. [`get_solvers`](Misc_weeds#get_solvers) offers only these for SDPs (COPT through CVXPY's metadata). Choosing any other solver in Python ends in `SolverError`.
+The problem always contains PSD cones. According to CVXPY 1.7.2's solver metadata, the solvers that accept PSD constraints are `CLARABEL`, `SCS`, `MOSEK`, `CVXOPT`, `SDPA` and `COPT`. [`get_solvers`](Misc_weeds#get_solvers) offers only these for SDPs (COPT through CVXPY's metadata). Choosing any other solver in Python ends in `SolverError`. SDPA has no second-order cones, so it needs $Q = 0$ and $\tau = 0$ (or $p = 1$ or `inf`).
 
 Accuracy matters here too: on the example below, `SCS` returns the right $\lambda$ but $k = 5$ with `degeneracy=True`, where `CLARABEL` returns $k = 1$. MOSEK is the recommended solver.
 
